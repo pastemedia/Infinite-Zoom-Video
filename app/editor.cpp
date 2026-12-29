@@ -1036,7 +1036,7 @@ class Editor : public QMainWindow {
         assets.waitForDone();
     }
     bool smoke() {
-        if (canvas->image.isNull() || steps().size() < 3)
+        if (canvas->image.isNull() || steps().size() < 3 || fields["Scale"]->visibleRegion().isEmpty())
             return false;
         auto before = project.json();
         fields["Scale"]->setValue(22);
@@ -1358,11 +1358,14 @@ class Editor : public QMainWindow {
         transport->addWidget(quality);
         connect(quality, &QComboBox::currentIndexChanged, this, [&] { request(); });
         auto scroll = new QScrollArea;
+        scroll->setMinimumWidth(270);
+        left->setMinimumWidth(205);
+        split->setChildrenCollapsible(false);
         scroll->setWidgetResizable(true);
         auto inspector = new QWidget;
         scroll->setWidget(inspector);
         split->addWidget(scroll);
-        split->setSizes({240, 800, 260});
+        split->setSizes({235, 760, 300});
         auto form = new QFormLayout(inspector);
         form->addRow(heading("JOURNEY"));
         auto combo = [&](QString label, QComboBox *box, QStringList items, auto fn) {

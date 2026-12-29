@@ -1,3 +1,8 @@
+# 1.0.1 • Inspector layout
+
+- Install into a version-specific directory to preserve runtime DLLs during major upgrades.
+- Reserve space for the right inspector at startup and check the scale control in the editor smoke test.
+
 # 1.0.0 • Unsigned Windows release candidate
 
 - Added camera keys, route map, mask handles, keyboard controls, high contrast, safe guides and project checks.

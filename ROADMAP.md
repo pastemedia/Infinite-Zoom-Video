@@ -1,6 +1,6 @@
 # V1 scope and remaining checks
 
-The 1.0.0 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
+The 1.0.1 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
 
 ## Qualification before production distribution
 
