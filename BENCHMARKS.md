@@ -16,3 +16,13 @@ The first pair used an earlier development build of the same camera/renderer. Th
 A separate FFprobe pass confirmed each frame count, codec, rate, duration and dimensions. Decoding InfiniteBook to 320 × 180 RGB yielded a mean absolute channel difference of 8.02 across the seam, compared with 7.03 and 7.98 across the two adjacent intervals on a 0–255 scale. The synthetic unencoded loop test also verifies equivalent endpoint poses and different first and last frames. Human review is still required for release.
 
 No measurements yet establish peak RAM, 4 GB compatibility, sustained interactive preview fps on reference Windows hardware, 4K readiness or novice usability.
+
+## Windows 0.2.0 offline MSI
+
+[Native installer test on Windows Server 2022](https://github.com/pastemedia/Infinite-Zoom-Video/actions/runs/52588759478) passed for the [distribution commit](https://github.com/pastemedia/Infinite-Zoom-Video/tree/0961adca65b1af64898224c8e5ea58879299eb6f).
+
+- MSI SHA-256 was `3da6c7737f79f65062f0e057210cab2f8e4f6df8bac0a52a2a5f96074379da3c`. The x64 embedded cabinet matched the 160 staged files. A recursive import scan found 35 bundled runtime DLLs at the root, plus three Qt plugins in subdirectories.
+- The runner limited PATH to Windows system folders, removed Qt environment overrides, installed per user, verified file hashes and the Start menu shortcut, opened the native GUI, edited portal scale, checked undo/redo, packaged and unpacked the demo and verified a 300-frame 1280 × 720 VP9 export. The render worker reported 30.951 seconds for this 10-second project.
+- The Windows Installer repair test restored a missing executable. Uninstall removed the app and shortcut and preserved the separate user project.
+- A separate Wine 10 check on Linux verified install, hashes, offscreen Qt UI and WebM export. Its default Windows display driver does not implement the WcsCreateIccProfile call used by Qt. Use real Windows for normal interactive use.
+- No test required a network service at application runtime. The GitHub runner itself had network connectivity. Fully disconnected retail Windows desktop testing remains outstanding.

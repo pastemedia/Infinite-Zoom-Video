@@ -1,0 +1,37 @@
+"""Check PE imports, embedded cabinet and the integrity of all staged files."""
+from pathlib import Path
+import hashlib
+import re
+import subprocess
+import tempfile
+
+root = Path('build/win')
+payload = root / 'payload'
+installer, = root.glob('*.msi')
+expected = {p.relative_to(payload): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in payload.rglob('*') if p.is_file()}
+windows = set('''advapi32 authz bcrypt comdlg32 d3d11 d3d12 d3d9 dwmapi dwrite dxgi
+                 gdi32 imm32 kernel32 mpr mscms netapi32 ntdll ole32 oleaut32 rpcrt4
+                 setupapi shcore shell32 shlwapi user32 userenv usp10 uxtheme version
+                 winmm ws2_32 wtsapi32 xmllite'''.split())
+dlls = {p.name.lower() for p in payload.glob('*.dll')}
+for path in payload.rglob('*'):
+    if path.suffix.lower() not in {'.dll', '.exe'}:
+        continue
+    pe = subprocess.check_output(['objdump', '-p', path], text=True, errors='replace')
+    if 'pei-x86-64' not in pe:
+        raise RuntimeError(f'Expected x64 PE: {path}')
+    for lib in re.findall(r'DLL Name: (\S+)', pe.lower(), re.I):
+        if lib in dlls or lib.startswith('api-ms-win-') or lib.removesuffix('.dll') in windows:
+            continue
+        raise RuntimeError(f'{path} needs unbundled library {lib}')
+if 'Template: x64;' not in subprocess.check_output(['msiinfo','suminfo',installer], text=True):
+    raise RuntimeError('Unexpected installer architecture')
+with tempfile.TemporaryDirectory() as directory:
+    subprocess.run(['msiextract', '-C', directory, installer], stdout=subprocess.DEVNULL, check=True)
+    executable, = Path(directory).rglob('omegazoom.exe')
+    actual = {p.relative_to(executable.parent): hashlib.sha256(p.read_bytes()).hexdigest()
+              for p in executable.parent.rglob('*') if p.is_file()}
+    if expected != actual:
+        raise RuntimeError('MSI payload does not match the staging directory')
+print('PASS:', len(expected), 'installed files,', len(dlls), 'runtime DLLs and plugin imports')

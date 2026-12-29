@@ -1,0 +1,49 @@
+# Windows x64 offline installer
+
+The 0.2.0 MSI embeds its cabinet and installs per user into
+`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom`. Windows Installer creates the Start menu shortcut
+and the Open With entry for .ozmp. Use Installed apps to repair or uninstall.
+Keep projects outside that directory. This development MSI is unsigned.
+
+## Build
+
+Use a clean Debian 13 amd64 checkout with no spaces in the build path.
+
+```sh
+apt-get install ca-certificates curl xz-utils zstd make gcc pkg-config nasm \
+  g++-mingw-w64-ucrt64 binutils-mingw-w64-ucrt64 ninja-build python3 wixl msitools
+bash packaging/windows/build.sh
+```
+
+The build downloads checksummed MSYS2 UCRT64 binary packages and FFmpeg source.
+The cache defaults to build/windows-sdk. Set OMEGA_CACHE to an absolute directory
+containing the archives for offline rebuilds. A clean build requires an empty
+build/win. Never reuse a staging folder across releases. Change the MSI version
+for any published payload change. The ProductCode is derived from that version.
+
+The build targets the Windows Universal CRT. The cross compiler is GCC 14.2.
+The Qt 6.12.1 editor uses dynamically linked Qt, libarchive, WebP and MinGW
+runtime libraries. stage.py walks PE imports recursively for the app, helpers
+and explicitly loaded plugins. Only Windows inbox libraries may remain in the
+printed list of system imports. Verify this list whenever packages change.
+The installer ships component notices, checksums, examples and qt.conf.
+FFmpeg only needs local PNG input, VP9, WebM, and raw frames over a pipe.
+The VP9 superframe filters and pipe are required for muxing and verification.
+
+## Test the exact artifact
+
+On a disposable clean Windows x64 user profile, run from PowerShell with an
+absolute path to the installer. Its .sha256 file must be alongside it.
+
+```powershell
+./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-0.2.0-Windows-x64.msi
+```
+
+The test temporarily limits PATH to system directories, installs the MSI,
+checks all files, runs the normal Windows GUI, edits a scale and tests undo/redo,
+reopens a portable project and verifies a 300-frame VP9 render. It exercises MSI
+repair and uninstallation, then checks that the external project survived.
+It refuses to run if a previous installation is present. Run it in a clean
+working directory. The windows-x64 distribution branch runs this test through
+the workflow in check-installer.yml. The MSVC build on main is a separate
+source compatibility check.

@@ -1,3 +1,4 @@
+; Legacy Inno Setup recipe for older development builds. Current MSI builds use build.sh and msi.py.
 ; Compile from repository root after staging audited binaries and notices.
 [Setup]
 AppId=OmegaInfiniteZoomStudio

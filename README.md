@@ -1,6 +1,12 @@
 # Omega Infinite Zoom Studio
 
-Native C++20 / Qt 6 development build. Create a finite camera journey through nested artwork, preview the result and render offline. This repository contains the editor, command-line worker, tests, original examples, Windows CI configuration and installer source. It is pre-release software. See [verification](BENCHMARKS.md) and [remaining release work](ROADMAP.md).
+Native C++20 / Qt 6 development build. Create a finite camera journey through nested artwork, preview the result and render offline. This repository contains the editor, command-line worker, tests, original examples, Windows CI configuration and Windows installer source. It is pre-release software. See [verification](BENCHMARKS.md) and [remaining release work](ROADMAP.md).
+
+## Install on Windows x64
+
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-0.2.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-0.2.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
+
+For a silent install use `msiexec /i OmegaZoom-0.2.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. For an upgrade, uninstall any earlier development build first.
 
 ## Try the editor
 
@@ -27,7 +33,7 @@ ctest --preset windows
 build/windows/omegazoom.exe examples/Journey.ozm
 ```
 
-Ensure the Qt bin directory is on PATH when running development tests. Place approved ffmpeg.exe and ffprobe.exe builds with libvpx-vp9 beside the executable for WebM. PNG output does not depend on FFmpeg. The Windows CI development artifact excludes encoders. To prepare an installer, stage the CI payload and audited redistributables, notices and license files in stage/. Compile packaging/windows/studio.iss using Inno Setup 6. This has not been tested on Windows or signed.
+Ensure the Qt bin directory is on PATH for development tests. The MSVC CI artifact is for source compatibility and excludes the encoder. For the complete offline MSI, use the [Windows packaging guide](packaging/windows/README.md). The cross-build ships a dedicated FFmpeg configuration with its own VP9 encoder and probe.
 
 ## Build on Linux
 
