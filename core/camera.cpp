@@ -60,13 +60,27 @@ QTransform camera(const Step &s, QSize sz, double u) {
     double e = u * u * (3 - 2 * u), scale = std::pow(s.r, -u);
     QPointF c(sz.width() * .5, sz.height() * .5), v = c + (placement(s, sz).map(c) - c) * e;
     double mid = std::pow(std::sin(3.141592653589793 * u), 2);
+    // Keys are offsets in local coordinates. Neutral endpoints retain exact rebase and velocity.
+    CameraKey left, right{1};
+    for (auto &key : s.keys) {
+        if (key.at > u) {
+            right = key;
+            break;
+        }
+        left = key;
+    }
+    double t = (u - left.at) / (right.at - left.at);
+    t = t * t * (3 - 2 * t);
+    auto mix = [&](double a, double b) { return a + (b - a) * t; };
+    v += QPointF(mix(left.dx, right.dx) * sz.width(), mix(left.dy, right.dy) * sz.height());
+    scale *= std::exp2(mix(left.stops, right.stops));
     v += QPointF(s.panX * sz.width(), s.panY * sz.height()) * mid;
     // Keep an unrotated viewport inside the parent even for edge portals.
     v.setX(qBound(c.x() / scale, v.x(), sz.width() - c.x() / scale));
     v.setY(qBound(c.y() / scale, v.y(), sz.height() - c.y() / scale));
     return QTransform()
         .translate(c.x(), c.y())
-        .rotate(s.rotation * mid)
+        .rotate(s.rotation * mid + mix(left.angle, right.angle))
         .scale(scale, scale)
         .translate(-v.x(), -v.y());
 }

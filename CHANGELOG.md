@@ -1,3 +1,10 @@
+# 1.0.0 • Unsigned Windows release candidate
+
+- Added camera keys, route map, mask handles, keyboard controls, high contrast, safe guides and project checks.
+- Moved preview and thumbnail decoding into worker processes. Added adaptive preview resolution, background import, linear-light blending and regional reads for large JPEGs.
+- Added schema 2 migration with backups, timed captions, single-track WAV packaging, 48 kHz Opus, 4K WebM and export pause/resume.
+- Extended the offline installer and regression tests to cover Opus and upgrades from 0.2.0.
+
 # 0.2.0 • Windows offline development build
 
 - Added a self-contained, per-user x64 MSI with the Qt runtime, image support, WebM encoder, FFprobe, notices, Start menu shortcut, portable-project Open With entry and examples.

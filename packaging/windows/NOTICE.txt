@@ -1,4 +1,4 @@
-Omega Infinite Zoom Studio 0.2.0 for Windows x64
+Omega Infinite Zoom Studio 1.0.0 for Windows x64
 https://github.com/pastemedia/Infinite-Zoom-Video
 
 Offline development build. Windows 10/11 x64 required. No additional SDK, network,
@@ -10,7 +10,7 @@ Qt Base and Qt SVG 6.12.1 are dynamically linked under LGPLv3. The application
 allows replacement of compatible shared libraries and debugging of modifications.
 FFmpeg 7.1.2 and FFprobe are separate executables under LGPLv2.1 or later,
 built from unmodified source at https://ffmpeg.org/releases/ffmpeg-7.1.2.tar.xz
-with libvpx, zlib, local file access, no network, no GPL and no nonfree components.
+with libvpx, Opus, zlib, local file and pipe access, no network, no GPL and no nonfree components.
 See licenses for component terms. No warranty is provided.
 MSYS2 UCRT64 package versions, checksums and build instructions are in
 packaging/windows in the source repository. Package recipes and source links

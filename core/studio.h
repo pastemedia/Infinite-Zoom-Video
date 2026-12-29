@@ -22,22 +22,38 @@ struct Scene {
     double exposure = 0, warmth = 0;
     QStringList overlays;
 };
+struct CameraKey {
+    double at = 0, dx = 0, dy = 0, stops = 0, angle = 0;
+};
+struct Caption {
+    int first = 0, last = 1;
+    QString text;
+    double height = .055, y = .84;
+};
+struct Audio {
+    QString file, hash;
+    double trim = 0, delay = 0, gain = 0, fade = 0;
+};
 struct Step {
     QString scene;
     double x = .33, y = .33, r = .34, weight = 0, hold = 0, rotation = 0, feather = 0;
     double panX = 0, panY = 0;
     QString transition = "Hard";
     QPolygonF mask;
+    QList<CameraKey> keys;
 };
 struct Project {
     QString id = uuid(), active = "main", mode = "Forward";
     int w = 1920, h = 1080, fps = 30, seconds = 30;
     QMap<QString, Scene> scenes;
+    QList<Caption> captions;
+    Audio audio;
     QMap<QString, QList<Step>> routes{{"main", {}}};
     QList<Step> &steps() { return routes[active]; }
     int count() const { return seconds * fps; }
     Obj json(QString root = {}) const;
     static Project read(QString path);
+    static Project parse(const Obj &, QDir);
     void save(QString path) const;
     void validate() const;
 };
@@ -59,15 +75,20 @@ QString digest(QString);
 void writeFile(QString, QByteArray);
 QByteArray readFile(QString, qint64 limit = 16777216);
 Scene importAsset(QString);
+QSize assetSize(QString);
+void validateAudio(QString);
 void bundle(Project, QString);
 void unpack(QString, QString);
 class Renderer {
     struct Pyramid {
         QString path;
         QList<QSize> sizes;
+        qint64 bytes = 0;
     };
     QTemporaryDir scratch;
     QMap<QString, Pyramid> pyramids;
+    QStringList recency;
+    qint64 scratchBytes = 0;
     QCache<QString, QImage> cache{128 * 1024};
     QMap<QString, QByteArray> vectors;
     void drawAsset(QPainter &, QString, bool);

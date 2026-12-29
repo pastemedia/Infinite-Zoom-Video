@@ -30,8 +30,20 @@ try {
     if (!(Test-Path editor.png)) { throw 'Editor screenshot not created' }
     Invoke-Checked $exe "package --project `"$demo`" --out portable.ozmp"
     Invoke-Checked $exe 'unpack --project portable.ozmp --out reopened.ozm'
+    # Exercise the shipped audio pipeline with one second of silent PCM.
+    $wav = Join-Path $testDir 'reopened.ozm\voice.wav'
+    $header = [Convert]::FromBase64String('UklGRiR3AQBXQVZFZm10IBAAAAABAAEAgLsAAAB3AQACABAAZGF0YQB3AQA=')
+    [IO.File]::WriteAllBytes($wav, [byte[]]($header + [byte[]]::new(96000)))
+    $manifest = Join-Path $testDir 'reopened.ozm\project.json'
+    $spec = Get-Content $manifest -Raw | ConvertFrom-Json
+    $spec.routes.main[0].keys = ,@(0.45,0.02,0,0.3,4)
+    $spec.captions = @(@{text='Omega';first=1;last=120;height=0.05;y=0.8})
+    $spec.audio = @{uri='voice.wav';sha256=(Get-FileHash $wav).Hash.ToLowerInvariant();trim=0;fade=0.1;delay=0.2;gain=0}
+    $spec | ConvertTo-Json -Depth 40 | Set-Content $manifest -Encoding utf8NoBOM
     Invoke-Checked $exe 'render --project reopened.ozm --preset 720p-webm --out test.webm'
     $json = & "$install\ffprobe.exe" -v error -count_frames -show_streams -of json "$testDir\test.webm"
+    $sound = ($json | ConvertFrom-Json).streams[1]
+    if ($sound.codec_name -ne 'opus' -or $sound.sample_rate -ne '48000') { throw 'Missing Opus audio' }
     $video = ($json | ConvertFrom-Json).streams[0]
     if ($video.nb_read_frames -ne '300' -or $video.codec_name -ne 'vp9' -or
         $video.width -ne 1280 -or $video.height -ne 720) { throw 'Output verification failed' }
@@ -47,3 +59,25 @@ if ((Test-Path $exe) -or (Test-Path $shortcut) -or !(Test-Path "$testDir\reopene
     throw 'Uninstall verification failed'
 }
 Write-Host 'PASS: install, file hashes, shortcut, GUI, package, export, repair, uninstall and user data'
+
+$previous = Join-Path (Split-Path $msi) 'OmegaZoom-0.2.0-Windows-x64.msi'
+if (Test-Path $previous) {
+    $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
+    if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
+    Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
+    Invoke-Checked $exe "validate --project `"$demo`""
+    Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade.log`""
+    try {
+        $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
+        if ($ver -ne '1.0.0') { throw "Unexpected upgraded version $ver" }
+        foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
+            $hash, $file = $line -split '  ',2
+            if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
+        }
+        Invoke-Checked $exe 'validate --project reopened.ozm'
+    } finally {
+        Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
+    }
+    if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
+    Write-Host 'PASS: 0.2.0 to 1.0.0 upgrade and project preservation'
+}

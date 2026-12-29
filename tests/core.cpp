@@ -15,6 +15,40 @@ int main(int argc, char **argv) {
         check(d.isValid(), "temp");
         auto p = Project::read("examples/Journey.ozm");
         check(p.count() == 900, "frame count");
+        auto old = d.filePath("old.ozm");
+        QDir().mkpath(old);
+        auto json = p.json();
+        json["schemaVersion"] = 1;
+        json.remove("captions");
+        json.remove("audio");
+        QByteArray oldBytes = QJsonDocument(json).toJson();
+        writeFile(old + "/project.json", oldBytes);
+        auto loaded = Project::read(old);
+        loaded.steps()[0].keys.append({.25, .1, -.05, 1, 15});
+        loaded.captions.append({0, 30, "Caption"});
+        loaded.save(old);
+        loaded.save(old);
+        check(readFile(old + "/project.json.v1.bak") == oldBytes &&
+                  Project::read(old).json() == loaded.json(),
+              "v1 migration");
+        auto move = loaded.steps()[0];
+        auto original = move;
+        original.keys.clear();
+        check(camera(move, {640, 360}, 0) == camera(original, {640, 360}, 0) &&
+                  camera(move, {640, 360}, 1) == camera(original, {640, 360}, 1) &&
+                  camera(move, {640, 360}, .25) != camera(original, {640, 360}, .25),
+              "motion endpoints");
+        fails([&] {
+            auto bad = loaded;
+            bad.steps()[0].keys.append(CameraKey{.25});
+            bad.validate();
+        });
+        fails([&] {
+            auto bad = loaded;
+            bad.captions[0].last = 901;
+            bad.validate();
+        });
+
         QSize sz(1920, 1080);
         for (auto s : p.steps()) {
             s.x = .14;
@@ -93,6 +127,17 @@ int main(int argc, char **argv) {
         for (int y = 0; y < scaled.height(); y++)
             for (int x = 0; x < scaled.width(); x++)
                 check(scaled.pixel(x, y) == large.pixel(0, 0), "tile seam");
+        QImage poster(8100, 4100, QImage::Format_RGB32);
+        poster.fill(QColor("#205da6"));
+        QString huge = d.filePath("poster.jpg");
+        check(poster.save(huge, "JPEG", 95), "Create large JPEG");
+        poster = {};
+        auto regional = importAsset(huge);
+        p.scenes[regional.id] = regional;
+        p.steps()[0].scene = regional.id;
+        auto reduced = renderer.frame(p, Route(p), 0, {1280, 720});
+        check(reduced.pixelColor(10, 10).blue() > 155 && reduced.pixelColor(1279, 719).blue() > 155,
+              "regional JPEG");
         QTextStream(stdout)
             << "PASS  rebase, recovery, bundle, validation, 1000 steps, raster, SVG, loop " << wrap
             << " vs " << natural << Qt::endl;

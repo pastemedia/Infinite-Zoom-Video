@@ -6,8 +6,17 @@ static void interrupt(int) {
     stopped = 1;
 }
 static int status;
+static QString control;
+static QString signalFile() {
+    if (control.isEmpty() || !QFileInfo::exists(control))
+        return {};
+    QFile f(control);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(f.read(64)).trimmed();
+}
 static void cancelled() {
-    if (stopped) {
+    if (stopped || signalFile() == "cancel") {
         status = 5;
         check(false, "Cancelled");
     }
@@ -20,7 +29,7 @@ static QByteArray run(QString name, QStringList args) {
     proc.start(name, args);
     check(proc.waitForStarted(), "Cannot start " + name);
     while (!proc.waitForFinished(250) && proc.state() != QProcess::NotRunning) {
-        if (stopped) {
+        if (stopped || signalFile() == "cancel") {
             proc.kill();
             proc.waitForFinished();
             cancelled();
@@ -42,6 +51,7 @@ int cli(QStringList args) {
             int i = args.indexOf("--" + key);
             return i < 0 ? fallback : args.value(i + 1);
         };
+        control = arg("control");
         auto cmd = args.value(1);
         auto path = arg("project");
         if (cmd == "unpack" || cmd == "package") {
@@ -62,11 +72,27 @@ int cli(QStringList args) {
             return 0;
         }
         status = 3;
-        Arr hashes;
+        Arr hashes, warnings;
+        if (!p.audio.file.isEmpty()) {
+            validateAudio(p.audio.file);
+            QString hash = digest(p.audio.file);
+            check(hash == p.audio.hash, "Audio changed. Relink the WAV.");
+            hashes << hash;
+        }
+
         for (auto &s : p.scenes) {
             auto asset = importAsset(s.file);
             check(s.hash.isEmpty() || s.hash == asset.hash, "Changed asset: " + s.file);
             hashes << asset.hash;
+            if (!s.file.endsWith(".svg", Qt::CaseInsensitive)) {
+                auto sz = assetSize(s.file);
+                QString label = QFileInfo(s.file).fileName();
+                if (sz.width() < p.w || sz.height() < p.h)
+                    warnings.append(label + " is smaller than the canvas");
+                if (std::abs(double(sz.width()) * p.h / (sz.height() * double(p.w)) - 1) > .04)
+                    warnings.append(label + (s.fit ? " has letterboxing" : " will be cropped"));
+            }
+
             for (auto &l : s.overlays)
                 hashes << importAsset(l).hash;
         }
@@ -75,7 +101,13 @@ int cli(QStringList args) {
                 p.active = it.key();
                 Route verify(p);
             }
-            info({{"valid", true}, {"frames", p.count()}});
+            for (auto &t : route.steps) {
+                if (std::abs(t.rotation) > 0)
+                    warnings.append("Rotation may expose a canvas edge");
+                if (t.r > .7)
+                    warnings.append("Check nested detail at the 16-level preview limit");
+            }
+            info({{"valid", true}, {"frames", p.count()}, {"warnings", warnings}});
             return 0;
         }
         status = 2;
@@ -85,13 +117,18 @@ int cli(QStringList args) {
         QSize size(p.w, p.h);
         status = 4;
         if (!png) {
-            check(preset == "720p-webm" || preset == "1080p-webm", "Unsupported preset");
-            int side = preset == "720p-webm" ? 1280 : 1920;
+            check(preset == "720p-webm" || preset == "1080p-webm" || preset == "2160p-webm",
+                  "Unsupported preset");
+            int side = preset == "720p-webm" ? 1280 : preset == "2160p-webm" ? 3840 : 1920;
             size.scale(side, side, Qt::KeepAspectRatio);
+            if (qint64(size.width()) * size.height() > 8294400)
+                size.scale(2880, 2880, Qt::KeepAspectRatio);
             size.setWidth(size.width() & ~1);
             size.setHeight(size.height() & ~1);
-            check(run("ffmpeg", {"-hide_banner", "-encoders"}).contains("libvpx-vp9"),
-                  "VP9 unavailable. Use png-sequence.");
+            auto capabilities = run("ffmpeg", {"-hide_banner", "-encoders"});
+            check(p.audio.file.isEmpty() || capabilities.contains("libopus"),
+                  "This FFmpeg lacks the Opus audio encoder");
+            check(capabilities.contains("libvpx-vp9"), "VP9 unavailable. Use png-sequence.");
         }
         status = 6;
         check(!arg("out").isEmpty(), "Specify --out");
@@ -108,13 +145,13 @@ int cli(QStringList args) {
         Obj identity{{"project", p.json()},
                      {"hashes", hashes},
                      {"preset", preset},
-                     {"renderer", QString("2-") + qVersion()}};
+                     {"renderer", QString("3-") + qVersion()}};
         QByteArray key =
             QCryptographicHash::hash(QJsonDocument(identity).toJson(), QCryptographicHash::Sha256)
                 .toHex();
         Arr done;
         if (QFile::exists(manifest)) {
-            auto m = QJsonDocument::fromJson(readFile(manifest)).object();
+            auto m = QJsonDocument::fromJson(readFile(manifest, 64 << 20)).object();
             check(m["key"].toString() == key, "Project or assets changed. Choose a new destination.");
             done = m["frames"].toArray();
         }
@@ -130,7 +167,17 @@ int cli(QStringList args) {
         timer.start();
         auto filename = [&](int n) { return job + QString("/%1.png").arg(n, 6, 10, QChar('0')); };
         for (int n = 0; n < p.count(); n++) {
-            cancelled();
+            if (stopped || signalFile() == "cancel") {
+                checkpoint();
+                cancelled();
+            }
+            if (signalFile() == "pause") {
+                checkpoint();
+                info({{"stage", "paused"}, {"completed", n}});
+                while (signalFile() == "pause" && !stopped)
+                    QThread::msleep(100);
+                cancelled();
+            }
             QString file = filename(n);
             if (n < done.size() && !QFileInfo(file).isSymLink() && QFile::exists(file) &&
                 digest(file) == done.at(n).toString())
@@ -154,6 +201,9 @@ int cli(QStringList args) {
         }
         cancelled();
         int source = 0;
+        if (!p.audio.file.isEmpty())
+            check(hashes.at(source++).toString() == digest(p.audio.file),
+                  "Audio changed during export");
         for (auto &s : p.scenes) {
             check(hashes.at(source++).toString() == digest(s.file), "Source changed during export");
             for (auto &l : s.overlays)
@@ -168,44 +218,59 @@ int cli(QStringList args) {
         QString tmp = job + "/video.partial";
         check(!QFileInfo(tmp).isSymLink(), "Invalid temporary path");
         info({{"stage", "encoding"}});
-        run("ffmpeg", {"-nostdin",
-                       "-v",
-                       "error",
-                       "-y",
-                       "-framerate",
-                       QString::number(p.fps),
-                       "-i",
-                       job + "/%06d.png",
-                       "-frames:v",
-                       QString::number(p.count()),
-                       "-vf",
-                       "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-                       "-colorspace",
-                       "bt709",
-                       "-color_primaries",
-                       "bt709",
-                       "-color_trc",
-                       "iec61966-2-1",
-                       "-c:v",
-                       "libvpx-vp9",
-                       "-deadline",
-                       "realtime",
-                       "-cpu-used",
-                       "6",
-                       "-threads",
-                       "4",
-                       "-row-mt",
-                       "1",
-                       "-crf",
-                       "25",
-                       "-b:v",
-                       "0",
-                       "-f",
-                       "webm",
-                       tmp});
+        QStringList encode{
+            "-nostdin",       "-v", "error", "-y", "-framerate", QString::number(p.fps), "-i",
+            job + "/%06d.png"};
+        if (!p.audio.file.isEmpty()) {
+            auto a = p.audio;
+            auto number = [](double n) { return QString::number(n, 'f', 6); };
+            QString filter = "atrim=start=" + number(a.trim) +
+                             ",asetpts=PTS-STARTPTS,aresample=48000,volume=" + number(a.gain) +
+                             "dB,adelay=" + QString::number(qRound(a.delay * 1000)) +
+                             ":all=1,apad,atrim=end_sample=" + QString::number(p.seconds * 48000);
+            if (a.fade > 0)
+                filter += ",afade=t=in:st=" + number(a.delay) + ":d=" + number(a.fade) +
+                          ",afade=t=out:st=" + number(p.seconds - a.fade) + ":d=" + number(a.fade);
+            encode << "-i" << a.file << "-map" << "0:v:0" << "-map" << "1:a:0" << "-af" << filter
+                   << "-c:a" << "libopus" << "-b:a" << "128k";
+        }
+        encode << "-t" << QString::number(p.seconds);
+        encode += QStringList{"-vf",
+                              "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                              "-colorspace",
+                              "bt709",
+                              "-color_primaries",
+                              "bt709",
+                              "-color_trc",
+                              "iec61966-2-1",
+                              "-c:v",
+                              "libvpx-vp9",
+                              "-deadline",
+                              "realtime",
+                              "-cpu-used",
+                              "6",
+                              "-threads",
+                              "4",
+                              "-row-mt",
+                              "1",
+                              "-crf",
+                              "25",
+                              "-b:v",
+                              "0",
+                              "-f",
+                              "webm",
+                              tmp};
+        run("ffmpeg", encode);
         auto probe =
             run("ffprobe", {"-v", "error", "-count_frames", "-show_streams", "-of", "json", tmp});
-        auto stream = QJsonDocument::fromJson(probe).object()["streams"].toArray().at(0).toObject();
+        auto streams = QJsonDocument::fromJson(probe).object()["streams"].toArray();
+        if (!p.audio.file.isEmpty()) {
+            auto audio = streams.at(1).toObject();
+            check(audio["codec_name"] == "opus" && audio["sample_rate"].toString() == "48000" &&
+                      audio["nb_read_frames"].toString().toInt() > 0,
+                  "Audio verification failed");
+        }
+        auto stream = streams.at(0).toObject();
         check(stream["codec_name"] == "vp9" && stream["width"].toInt() == size.width() &&
                   stream["height"].toInt() == size.height() &&
                   stream["nb_read_frames"].toString().toInt() == p.count() &&

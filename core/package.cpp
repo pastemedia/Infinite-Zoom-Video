@@ -45,7 +45,16 @@ void bundle(Project p, QString file) {
         for (auto &l : s.overlays)
             embed(l);
     }
-    add("project.json", QJsonDocument(p.json()).toJson());
+    if (!p.audio.file.isEmpty()) {
+        validateAudio(p.audio.file);
+        p.audio.hash = digest(p.audio.file);
+        QString name = p.audio.hash + ".wav";
+        add(name, readFile(p.audio.file, 128 << 20));
+        p.audio.file = name;
+    }
+    auto json = QJsonDocument(p.json()).toJson(QJsonDocument::Compact);
+    check(json.size() <= 16777216, "Project too large");
+    add("project.json", json);
     check(archive_write_close(a.get()) == ARCHIVE_OK && f.commit(), "Cannot commit package");
 }
 void unpack(QString file, QString dir) {
@@ -64,13 +73,14 @@ void unpack(QString file, QString dir) {
     while ((rc = archive_read_next_header(a.get(), &e)) == ARCHIVE_OK) {
         QString name = QString::fromUtf8(archive_entry_pathname(e));
         auto size = archive_entry_size(e);
-        check(
-            archive_entry_filetype(e) == AE_IFREG && !archive_entry_symlink(e) &&
-                !archive_entry_hardlink(e) && size > 0 && size <= (128 << 20) &&
-                allowed.size() <= 4096 &&
-                (name == "project.json" ||
-                 QRegularExpression("^[0-9a-f]{64}[.](png|jpe?g|svg|webp)\\z").match(name).hasMatch()),
-            "Unsafe archive entry");
+        check(archive_entry_filetype(e) == AE_IFREG && !archive_entry_symlink(e) &&
+                  !archive_entry_hardlink(e) && size > 0 && size <= (128 << 20) &&
+                  allowed.size() <= 4096 &&
+                  (name == "project.json" ||
+                   QRegularExpression("^[0-9a-f]{64}[.](png|jpe?g|svg|webp|wav)\\z")
+                       .match(name)
+                       .hasMatch()),
+              "Unsafe archive entry");
         total += size;
         QString path = temp.filePath(name);
         check(!allowed.contains(path) && total <= 2147483648LL, "Duplicate entry or archive too large");
@@ -89,6 +99,9 @@ void unpack(QString file, QString dir) {
     for (auto &s : p.scenes)
         for (auto &l : QStringList{s.file} + s.overlays)
             check(allowed.contains(l) && !l.endsWith(".json"), "External package reference");
+    if (!p.audio.file.isEmpty())
+        check(allowed.contains(p.audio.file) && p.audio.file.endsWith(".wav"),
+              "External audio reference");
     check(QDir().rename(temp.path(), dir), "Cannot install project");
     temp.setAutoRemove(false);
 }

@@ -37,7 +37,11 @@ Obj Project::json(QString root) const {
             Arr m;
             for (auto v : p.mask)
                 m.append(Arr{v.x(), v.y()});
-            list.append(Obj{{"scene", p.scene},
+            Arr keys;
+            for (auto &k : p.keys)
+                keys.append(Arr{k.at, k.dx, k.dy, k.stops, k.angle});
+            list.append(Obj{{"keys", keys},
+                            {"scene", p.scene},
                             {"x", p.x},
                             {"y", p.y},
                             {"scale", p.r},
@@ -52,8 +56,17 @@ Obj Project::json(QString root) const {
         }
         rs[i.key()] = list;
     }
-    return {{"schemaVersion", 1}, {"id", id},         {"width", w},   {"height", h}, {"fps", fps},
-            {"seconds", seconds}, {"active", active}, {"mode", mode}, {"scenes", a}, {"routes", rs}};
+    Arr titles;
+    for (auto &c : captions)
+        titles.append(Obj{
+            {"first", c.first}, {"last", c.last}, {"text", c.text}, {"height", c.height}, {"y", c.y}});
+    Obj sound;
+    if (!audio.file.isEmpty())
+        sound = {{"uri", ref(audio.file)}, {"sha256", audio.hash}, {"trim", audio.trim},
+                 {"delay", audio.delay},   {"gain", audio.gain},   {"fade", audio.fade}};
+    return {{"schemaVersion", 2}, {"captions", titles}, {"audio", sound}, {"id", id},
+            {"width", w},         {"height", h},        {"fps", fps},     {"seconds", seconds},
+            {"active", active},   {"mode", mode},       {"scenes", a},    {"routes", rs}};
 }
 void Project::validate() const {
     check(!id.isEmpty() && w >= 64 && w <= 3840 && h >= 64 && h <= 3840 && w * h <= 8294400 &&
@@ -62,6 +75,17 @@ void Project::validate() const {
     check(QStringList{"Forward", "Reverse", "Ping-pong", "Loop"}.contains(mode) &&
               routes.contains(active) && routes.size() <= 128 && scenes.size() <= 4096,
           "Invalid route settings");
+    check(captions.size() <= 1024, "Too many captions");
+    for (auto &c : captions)
+        check(c.first >= 0 && c.last > c.first && c.last <= count() && !c.text.trimmed().isEmpty() &&
+                  c.text.size() <= 2048 && c.height >= .015 && c.height <= .18 && c.y >= .1 &&
+                  c.y <= .9,
+              "Caption outside project or invalid text settings");
+    if (!audio.file.isEmpty())
+        check(audio.file.endsWith(".wav", Qt::CaseInsensitive) && audio.trim >= 0 &&
+                  audio.trim <= 86400 && audio.delay >= 0 && audio.delay < seconds && audio.fade >= 0 &&
+                  2 * audio.fade <= seconds - audio.delay && audio.gain >= -60 && audio.gain <= 12,
+              "Invalid WAV timing or gain");
     for (auto &s : scenes)
         check(!s.id.isEmpty() && !s.file.isEmpty() && s.overlays.size() <= 8 &&
                   std::abs(s.exposure) <= 4 && std::abs(s.warmth) <= 1,
@@ -81,6 +105,25 @@ void Project::validate() const {
                       (p.mask.size() >= 3 && p.mask.size() <= 64 && p.mask.boundingRect().isValid() &&
                        p.mask.containsPoint({.5, .5}, Qt::OddEvenFill)),
                   "Invalid polygon");
+            double last = 0;
+            check(p.keys.size() <= 128, "Too many camera keys");
+            for (auto &k : p.keys) {
+                check(k.at > last && k.at < 1 && std::abs(k.dx) <= .5 && std::abs(k.dy) <= .5 &&
+                          k.stops >= 0 && k.stops <= 4 && std::abs(k.angle) <= 180,
+                      "Keys must have unique positions inside the move and valid values");
+                last = k.at;
+            }
+            for (int i = 0, n = p.mask.size(); i < n; i++) {
+                QLineF edge(p.mask[i], p.mask[(i + 1) % n]);
+                check(edge.length() > 1e-5, "Duplicate polygon point");
+                for (int j = i + 2; j < n; j++) {
+                    if (i == 0 && j == n - 1)
+                        continue;
+                    check(edge.intersects(QLineF(p.mask[j], p.mask[(j + 1) % n]), nullptr) !=
+                              QLineF::BoundedIntersection,
+                          "Polygon edges cross");
+                }
+            }
             for (auto v : p.mask)
                 check(QRectF(0, 0, 1, 1).contains(v), "Invalid mask point");
         }
@@ -91,9 +134,14 @@ static QString canonical(QString path) {
 }
 Project Project::read(QString path) {
     path = canonical(path);
-    auto o = QJsonDocument::fromJson(readFile(path)).object();
-    check(o["schemaVersion"].toInt() == 1, "Unsupported project format");
-    QDir d = QFileInfo(path).absoluteDir();
+    return parse(QJsonDocument::fromJson(readFile(path)).object(), QFileInfo(path).absoluteDir());
+}
+Project Project::parse(const Obj &o, QDir d) {
+    int schema = o["schemaVersion"].toInt();
+    check(schema == 1 || schema == 2, "Unsupported project format");
+    check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
+    if (schema == 2)
+        check(o["captions"].isArray() && o["audio"].isObject(), "Malformed version 2 project");
     Project p;
     p.routes.clear();
     p.id = o["id"].toString();
@@ -103,6 +151,21 @@ Project Project::read(QString path) {
     p.h = o["height"].toInt();
     p.seconds = o["seconds"].toInt();
     p.fps = o["fps"].toInt();
+    for (auto title : o["captions"].toArray()) {
+        auto c = title.toObject();
+        p.captions.append({c["first"].toInt(-1), c["last"].toInt(-1), c["text"].toString(),
+                           c["height"].toDouble(), c["y"].toDouble()});
+    }
+    auto sound = o["audio"].toObject();
+    if (!sound.empty()) {
+        check(!sound["uri"].toString().isEmpty(), "Missing WAV path");
+        p.audio = {QDir::cleanPath(d.absoluteFilePath(sound["uri"].toString())),
+                   sound["sha256"].toString(),
+                   sound["trim"].toDouble(),
+                   sound["delay"].toDouble(),
+                   sound["gain"].toDouble(),
+                   sound["fade"].toDouble()};
+    }
     for (auto entry : o["scenes"].toArray()) {
         auto v = entry.toObject();
         Scene s;
@@ -139,6 +202,16 @@ Project Project::read(QString path) {
                 auto a = point.toArray();
                 t.mask << QPointF(a.at(0).toDouble(-1), a.at(1).toDouble(-1));
             }
+            if (schema == 2)
+                check(v["keys"].isArray(), "Missing key array");
+            for (auto entry : v["keys"].toArray()) {
+                auto a = entry.toArray();
+                check(a.size() == 5, "Camera key requires five values");
+                for (auto value : a)
+                    check(value.isDouble(), "Invalid key value");
+                t.keys.append({a[0].toDouble(), a[1].toDouble(), a[2].toDouble(), a[3].toDouble(),
+                               a[4].toDouble()});
+            }
             list << t;
         }
     }
@@ -149,8 +222,15 @@ void Project::save(QString dir) const {
     validate();
     check(QDir().mkpath(dir), "Cannot create project folder");
     QString path = dir + "/project.json";
-    if (QFile::exists(path))
-        writeFile(path + ".bak", readFile(path));
-    writeFile(path, QJsonDocument(json(dir)).toJson());
+    auto bytes = QJsonDocument(json(dir)).toJson(QJsonDocument::Compact);
+    check(bytes.size() <= 16777216, "Project exceeds the 16 MiB limit");
+    if (QFile::exists(path)) {
+        auto old = readFile(path);
+        if (QJsonDocument::fromJson(old).object()["schemaVersion"].toInt() == 1 &&
+            !QFile::exists(path + ".v1.bak"))
+            writeFile(path + ".v1.bak", old);
+        writeFile(path + ".bak", old);
+    }
+    writeFile(path, bytes);
 }
 } // namespace oz

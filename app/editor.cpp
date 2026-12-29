@@ -1,26 +1,40 @@
+#include "controls.h"
 #include "core/studio.h"
+#include "imagepipe.h"
 #include <QApplication>
 #include <QBoxLayout>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QGraphicsScene>
+#include <QGraphicsSceneMouseEvent>
+#include <QGraphicsTextItem>
+#include <QGraphicsView>
+#include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
 #include <QListWidget>
 #include <QMainWindow>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QSlider>
+#include <QSpinBox>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QTableWidget>
 #include <QThreadPool>
-#include <QTreeWidget>
 namespace oz {
 const QString filters = "Artwork (*.png *.jpg *.jpeg *.webp *.svg)";
 class Canvas : public QWidget {
@@ -30,6 +44,56 @@ class Canvas : public QWidget {
     Step portal, original;
     bool editing = false, resizeMode = false;
     QPointF origin;
+    int vertex = -1;
+    bool safe = false;
+    QPointF vertexPoint(int j) const {
+        auto pt = portal.mask[j];
+        return box().topLeft() + QPointF(pt.x() * box().width(), pt.y() * box().height());
+    }
+    QPointF normalized(QPointF pt) const {
+        auto v = pt - box().topLeft();
+        return {qBound(0., v.x() / box().width(), 1.), qBound(0., v.y() / box().height(), 1.)};
+    }
+    void keyPressEvent(QKeyEvent *e) override {
+        if (editing && e->key() >= Qt::Key_Left && e->key() <= Qt::Key_Down) {
+            double amount = e->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1;
+            auto next = portal;
+            next.x = qBound(0.,
+                            next.x + ((e->key() == Qt::Key_Right) - (e->key() == Qt::Key_Left)) *
+                                         amount / aspect.width(),
+                            1 - next.r);
+            next.y = qBound(0.,
+                            next.y + ((e->key() == Qt::Key_Down) - (e->key() == Qt::Key_Up)) * amount /
+                                         aspect.height(),
+                            1 - next.r);
+            commit(next);
+            return;
+        }
+        QWidget::keyPressEvent(e);
+    }
+    void mouseDoubleClickEvent(QMouseEvent *e) override {
+        if (!editing || portal.mask.isEmpty() || portal.mask.size() >= 64 ||
+            !box().contains(e->position()))
+            return;
+        int closest = 0;
+        double best = 1e9;
+        for (int j = 0; j < portal.mask.size(); ++j) {
+            auto a = vertexPoint(j), v = vertexPoint((j + 1) % portal.mask.size()) - a;
+            double len = QPointF::dotProduct(v, v);
+            if (!len)
+                continue;
+            auto dist = QLineF(e->position(),
+                               a + v * qBound(0., QPointF::dotProduct(e->position() - a, v) / len, 1.))
+                            .length();
+            if (dist < best) {
+                best = dist;
+                closest = j;
+            }
+        }
+        auto next = portal;
+        next.mask.insert(closest + 1, normalized(e->position()));
+        commit(next);
+    }
     std::function<void(Step)> commit;
     QRectF area() const {
         QSize s = aspect.scaled(size() - QSize(36, 36), Qt::KeepAspectRatio);
@@ -51,18 +115,54 @@ class Canvas : public QWidget {
             return;
         }
         p.drawImage(a, image);
+        if (safe) {
+            p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt::DashLine));
+            p.drawRect(
+                a.adjusted(a.width() * .05, a.height() * .05, -a.width() * .05, -a.height() * .05));
+        }
+        if (hasFocus()) {
+            p.setPen(QPen(QColor("#88dacf"), 1));
+            p.drawRect(rect().adjusted(1, 1, -1, -1));
+        }
         if (editing) {
             auto b = box();
             p.setPen(QPen(QColor("#52e3cf"), 2));
             p.drawRect(b);
             p.fillRect(QRectF(b.bottomRight() - QPointF(6, 6), QSizeF(12, 12)), QColor("#52e3cf"));
             p.fillRect(QRectF(b.left() - 1, b.top() - 22, 76, 22), QColor("#52e3cf"));
+            if (!portal.mask.empty()) {
+                QPolygonF poly;
+                for (int j = 0; j < portal.mask.size(); ++j)
+                    poly << vertexPoint(j);
+                p.setPen(QPen(QColor("#ffbe75"), 2));
+                p.drawPolygon(poly);
+                p.setBrush(QColor("#ffbe75"));
+                for (auto v : poly)
+                    p.drawEllipse(v, 5, 5);
+            }
             p.setPen(Qt::black);
             p.drawText(QRectF(b.left(), b.top() - 22, 74, 22), Qt::AlignCenter, "PORTAL");
         }
     }
     void mousePressEvent(QMouseEvent *e) override {
         if (!editing)
+            return;
+        vertex = -1;
+        for (int j = 0; j < portal.mask.size(); ++j)
+            if (QLineF(e->position(), vertexPoint(j)).length() < 10) {
+                if (e->button() == Qt::RightButton) {
+                    auto next = portal;
+                    if (next.mask.size() > 3)
+                        next.mask.removeAt(j);
+                    else
+                        next.mask.clear();
+                    commit(next);
+                    return;
+                }
+                vertex = j;
+                break;
+            }
+        if (e->button() != Qt::LeftButton)
             return;
         original = portal;
         origin = e->position();
@@ -77,6 +177,11 @@ class Canvas : public QWidget {
     void mouseMoveEvent(QMouseEvent *e) override {
         if (!editing)
             return;
+        if (vertex >= 0 && vertex < portal.mask.size()) {
+            portal.mask[vertex] = normalized(e->position());
+            update();
+            return;
+        }
         auto d = e->position() - origin;
         auto a = area();
         portal = original;
@@ -89,8 +194,11 @@ class Canvas : public QWidget {
         }
         update();
     }
-    void mouseReleaseEvent(QMouseEvent *) override {
-        if (editing)
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        vertex = -1;
+        if (editing && e->button() == Qt::LeftButton &&
+            (portal.x != original.x || portal.y != original.y || portal.r != original.r ||
+             portal.mask != original.mask))
             commit(portal);
     }
 };
@@ -100,7 +208,13 @@ class Ribbon : public QWidget {
     QStringList labels;
     std::function<void(int)> seek;
     double pos = 0;
-    Ribbon() { setFixedHeight(44); }
+    QList<double> markers;
+    QList<QPair<double, double>> titles;
+    double soundStart = -1;
+    Ribbon() {
+        setFixedHeight(60);
+        setAccessibleName("Route timing and media tracks");
+    }
     void mousePressEvent(QMouseEvent *e) override {
         if (!ends.empty())
             seek(int(e->position().x()));
@@ -122,6 +236,18 @@ class Ribbon : public QWidget {
             }
             left = right;
         }
+        p.setPen(Qt::NoPen);
+        for (auto m : markers) {
+            p.setBrush(QColor("#ffbf70"));
+            double x = width() * m;
+            p.drawPolygon(QPolygonF{{x - 5, 34}, {x, 29}, {x + 5, 34}, {x, 39}});
+        }
+        for (auto c : titles)
+            p.fillRect(QRectF(c.first * width(), 43, (c.second - c.first) * width(), 6),
+                       QColor("#b79df1"));
+        if (soundStart >= 0)
+            p.fillRect(QRectF(soundStart * width(), 52, (1 - soundStart) * width(), 6),
+                       QColor("#57baa8"));
         p.setPen(QPen(QColor("#ffbd70"), 2));
         int x = int(width() * pos);
         p.drawLine(x, 0, x, height());
@@ -141,7 +267,17 @@ class Editor : public QMainWindow {
               *quality = new QComboBox, *rate = new QComboBox, *format = new QComboBox;
     QMap<QString, QDoubleSpinBox *> fields;
     QPushButton *play, *exportButton;
-    Renderer thumbs, viewer;
+    QThreadPool assets;
+    QCache<QString, QImage> icons{128};
+    QSet<QString> pending;
+    QHash<QString, QSize> dimensions;
+    int adaptiveSide = 960, shown = 0, lastShown = -1, dropped = 0;
+    QLabel *qualityInfo = new QLabel;
+    QPushButton *pauseButton = nullptr;
+    bool paused = false;
+    QString controlPath;
+    QLabel *tracks = new QLabel;
+    int generation = 0;
     QTimer tick, autosave;
     QElapsedTimer elapsed;
     int base = 0;
@@ -213,6 +349,110 @@ class Editor : public QMainWindow {
         edit = true;
         refresh(row());
     }
+    void thumbs() {
+        if (row() < 0 || syncing)
+            return;
+        int first = qMax(0, list->indexAt(QPoint(3, 3)).row());
+        int end = qMin(list->count(), first + list->viewport()->height() / 45 + 5);
+        for (int i = first; i < end; ++i) {
+            auto item = list->item(i);
+            if (!item->icon().isNull() || item->data(Qt::UserRole).toBool())
+                continue;
+            QString file = item->toolTip();
+            QFileInfo info(file);
+            auto key = file + "|" + QString::number(info.lastModified().toMSecsSinceEpoch());
+            if (auto found = icons.object(key)) {
+                item->setIcon(QPixmap::fromImage(*found));
+                continue;
+            }
+            if (pending.size() >= 2 || pending.contains(key))
+                continue;
+            pending.insert(key);
+            assets.start([this, key, file] {
+                ImageResult result;
+                try {
+                    result = ImagePipe::thumb(file);
+                } catch (const std::exception &) {
+                }
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, file, key, result] {
+                        pending.remove(key);
+                        if (!result.image.isNull()) {
+                            icons.insert(key, new QImage(result.image));
+                            dimensions[file] = result.original;
+                        } else {
+                            for (int i = 0; i < list->count(); i++)
+                                if (list->item(i)->toolTip() == file) {
+                                    auto item = list->item(i);
+                                    item->setData(Qt::UserRole, true);
+                                    item->setText("Missing or invalid • " + QFileInfo(file).fileName());
+                                }
+                        }
+                        thumbs();
+                    },
+                    Qt::QueuedConnection);
+            });
+        }
+    }
+    void addFiles(QStringList files) {
+        if (files.isEmpty())
+            return;
+        auto dlg = new QProgressDialog("Checking artwork…", "Cancel", 0, files.size(), this);
+        dlg->setWindowModality(Qt::WindowModal);
+        dlg->setMinimumDuration(0);
+        dlg->setValue(0);
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        connect(dlg, &QProgressDialog::canceled, this, [cancel] { *cancel = true; });
+        int current = generation;
+        assets.start([this, files, current, dlg, cancel] {
+            QList<Scene> batch;
+            QString error;
+            try {
+                for (auto &f : files) {
+                    if (*cancel)
+                        break;
+                    auto result = ImagePipe::thumb(f, true);
+                    Scene a;
+                    a.file = f;
+                    a.hash = result.hash;
+                    batch << a;
+                    QMetaObject::invokeMethod(
+                        this,
+                        [this, dlg, f, result, n = int(batch.size())] {
+                            dimensions[f] = result.original;
+                            dlg->setValue(n);
+                        },
+                        Qt::QueuedConnection);
+                }
+            } catch (const std::exception &e) {
+                error = QString::fromUtf8(e.what());
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, current, batch, error, dlg, cancel] {
+                    dlg->deleteLater();
+                    if (*cancel || generation != current)
+                        return;
+                    if (!error.isEmpty()) {
+                        note(error);
+                        return;
+                    }
+                    change(
+                        [&] {
+                            for (const auto &a : batch) {
+                                project.scenes[a.id] = a;
+                                steps().append(Step{a.id});
+                            }
+                        },
+                        true, qMax(0, row()));
+                    backup();
+                    note(QString("Imported %1 scenes. Select a scene, then drag its portal.")
+                             .arg(batch.size()));
+                },
+                Qt::QueuedConnection);
+        });
+    }
     void refresh(int index = 0) {
         syncing = true;
         list->clear();
@@ -230,16 +470,16 @@ class Editor : public QMainWindow {
             auto item =
                 new QListWidgetItem(QString("%1    %2").arg(++n, 2, 10, QChar('0')).arg(label), list);
             item->setToolTip(f);
-            try {
-                item->setIcon(QPixmap::fromImage(thumbs.thumb(f, {88, 54})));
-            } catch (...) {
+            item->setSizeHint({145, 58});
+            if (!QFileInfo::exists(f))
                 item->setText("Missing • " + QFileInfo(f).fileName());
-            }
         }
         if (n)
             list->setCurrentRow(qBound(0, index, n - 1));
         syncing = false;
         sync();
+        thumbs();
+        QTimer::singleShot(0, this, [this] { thumbs(); });
     }
     void sync() {
         syncing = true;
@@ -258,6 +498,7 @@ class Editor : public QMainWindow {
         if (row() >= 0) {
             auto &s = steps()[row()];
             canvas->portal = s;
+            canvas->vertex = -1;
             transition->setCurrentText(s.transition);
             for (auto [k, v] : QMap<QString, double>{{"Left", s.x * 100},
                                                      {"Top", s.y * 100},
@@ -276,6 +517,12 @@ class Editor : public QMainWindow {
             canvas->image = {};
         ribbon->labels.clear();
         ribbon->ends.clear();
+        ribbon->markers.clear();
+        ribbon->titles.clear();
+        for (auto &c : project.captions)
+            ribbon->titles.append(
+                {double(c.first) / project.count(), double(c.last) / project.count()});
+        ribbon->soundStart = project.audio.file.isEmpty() ? -1 : project.audio.delay / project.seconds;
         if (!steps().empty()) {
             Route r(project);
             double last = 0;
@@ -287,6 +534,25 @@ class Editor : public QMainWindow {
                 last = end;
             };
             int count = r.ends.size();
+            for (int i = 0; i < count; i++)
+                for (const auto &key : r.steps[i].keys) {
+                    double lo = 0, hi = 1;
+                    for (int j = 0; j < 20; j++) {
+                        double t = (lo + hi) * .5;
+                        double v =
+                            t * t * (3 - 2 * t) + r.moves[i] / r.distances[i] * t * (1 - t) *
+                                                      ((1 - t) * r.tangents[i] - t * r.tangents[i + 1]);
+                        if (v < key.at)
+                            lo = t;
+                        else
+                            hi = t;
+                    }
+                    double pos = r.ends[i] - r.moves[i] * (1 - lo);
+                    if (r.mode == "Ping-pong")
+                        ribbon->markers << pos / 2 << 1 - pos / 2;
+                    else
+                        ribbon->markers << (r.mode == "Reverse" ? 1 - pos : pos);
+                }
             if (!count)
                 append(0, 1);
             else if (r.mode == "Reverse") {
@@ -302,6 +568,13 @@ class Editor : public QMainWindow {
             }
         }
         ribbon->update();
+        tracks->setText(
+            QString("%1 captions   •   %2")
+                .arg(project.captions.size())
+                .arg(project.audio.file.isEmpty()
+                         ? "Silent"
+                         : fontMetrics().elidedText(QFileInfo(project.audio.file).fileName(),
+                                                    Qt::ElideMiddle, 250)));
         syncing = false;
         request();
     }
@@ -326,23 +599,44 @@ class Editor : public QMainWindow {
             frame = 0;
         }
         QSize size(p.w, p.h);
-        if (quality->currentIndex() != 2) {
-            int side = quality->currentIndex() ? 1280 : 960;
+        if (quality->currentIndex() != 3) {
+            int side = quality->currentIndex() == 0   ? adaptiveSide
+                       : quality->currentIndex() == 1 ? 960
+                                                      : 1280;
             size.scale(side, side, Qt::KeepAspectRatio);
         }
         rendering = true;
         previewPool.start([this, p, size, frame] {
             QImage image;
+            QElapsedTimer cost;
+            cost.start();
             QString error;
             try {
-                image = viewer.frame(p, Route(p), frame, size);
+                image = ImagePipe::frame(p, frame, size);
             } catch (const std::exception &e) {
                 error = QString::fromUtf8(e.what());
             }
             QMetaObject::invokeMethod(
                 this,
-                [this, image, error] {
+                [this, image, error, frame, ms = cost.elapsed()] {
                     rendering = false;
+                    if (elapsed.isValid()) {
+                        if (quality->currentIndex() == 0) {
+                            if (ms > 62)
+                                adaptiveSide = qMax(480, adaptiveSide - 160);
+                            else if (ms < 22)
+                                adaptiveSide = qMin(1280, adaptiveSide + 80);
+                        }
+                        if (lastShown >= 0 && frame > lastShown)
+                            dropped += frame - lastShown - 1;
+                        ++shown;
+                        lastShown = frame;
+                        qualityInfo->setText(
+                            QString("%1 fps · %2 skipped")
+                                .arg(1000. * shown / qMax<qint64>(1, elapsed.elapsed()), 0, 'f', 1)
+                                .arg(dropped));
+                    } else
+                        qualityInfo->clear();
                     if (requested != version && !elapsed.isValid())
                         return;
                     if (!error.isEmpty()) {
@@ -363,8 +657,15 @@ class Editor : public QMainWindow {
         if (f.isEmpty() || !discard())
             return;
         guard([&] {
-            if (f.endsWith(".ozmp")) {
+            if (f.endsWith(".ozmp", Qt::CaseInsensitive)) {
                 auto d = f.left(f.size() - 1);
+                if (QFileInfo::exists(d)) {
+                    auto alternate = QFileDialog::getSaveFileName(
+                        this, "Extract into a new project folder", d + "-copy.ozm", "Project (*.ozm)");
+                    if (alternate.isEmpty())
+                        return;
+                    d = alternate;
+                }
                 unpack(f, d);
                 f = d;
             }
@@ -378,6 +679,7 @@ class Editor : public QMainWindow {
             auto p = Project::read(recover ? files.first().absoluteFilePath() : f);
             Route verify(p);
             stop();
+            ++generation;
             project = p;
             path = dir;
             dirty = recover;
@@ -434,9 +736,9 @@ class Editor : public QMainWindow {
         }
         guard([&] {
             Route r(project);
-            Renderer test;
+            // The same isolated renderer handles preview and loop comparison.
             auto size = QSize(project.w, project.h).scaled(480, 480, Qt::KeepAspectRatio);
-            auto sample = [&](int n) { return test.frame(project, r, n, size); };
+            auto sample = [&](int n) { return ImagePipe::frame(project, n, size); };
             auto diff = [](QImage a, QImage b) {
                 double sum = 0;
                 for (int i = 0; i < a.sizeInBytes(); i++)
@@ -456,43 +758,216 @@ class Editor : public QMainWindow {
                     .arg(ref, 0, 'f', 2));
         });
     }
-    void graph() {
-        QDialog dialog(this);
-        dialog.setWindowTitle("Route connections");
-        dialog.resize(650, 440);
-        auto layout = new QVBoxLayout(&dialog);
-        auto tree = new QTreeWidget;
-        layout->addWidget(tree);
-        tree->setHeaderLabels({"Route / scene", "Portal destination", "Scale"});
-        tree->setColumnWidth(0, 245);
-        tree->setColumnWidth(1, 210);
-        for (auto it = project.routes.begin(); it != project.routes.end(); ++it) {
-            auto parent = new QTreeWidgetItem(tree, QStringList{it.key()});
-            auto &v = it.value();
-            for (int i = 0; i < v.size(); i++) {
-                auto label = [&](int j) {
-                    return QFileInfo(project.scenes.value(v[j].scene).file).fileName();
-                };
-                auto next = i + 1 < v.size() ? label(i + 1) : project.mode == "Loop" ? label(0) : "End";
-                new QTreeWidgetItem(parent,
-                                    QStringList{label(i), next, QString::number(v[i].r * 100) + "%"});
-            }
-            parent->setExpanded(true);
+    void inspectMove() {
+        if (row() < 0 || !canvas->editing) {
+            note("Select a scene with an outgoing portal.");
+            return;
         }
-        connect(tree, &QTreeWidget::itemDoubleClicked, &dialog, [&](QTreeWidgetItem *item, int) {
-            if (!item->parent())
+        auto draft = project;
+        int i = row();
+        stop();
+        if (motionDialog(this, draft, i)) {
+            change([&] { project = draft; });
+            Route r(project);
+            auto &keys = steps()[i].keys;
+            if (i < r.ends.size()) {
+                double t = keys.isEmpty() ? .5 : keys.first().at;
+                double lo = r.ends[i] - r.moves[i], hi = r.ends[i];
+                auto map = [&](double time) {
+                    return project.count() * (project.mode == "Reverse"     ? 1 - time
+                                              : project.mode == "Ping-pong" ? time / 2
+                                                                            : time);
+                };
+                for (int n = 0; n < 24; ++n) {
+                    double m = (lo + hi) / 2;
+                    if (r.at(map(m)).u < t)
+                        lo = m;
+                    else
+                        hi = m;
+                }
+                seek(qRound(map(lo)));
+            }
+        }
+    }
+    void seek(int frame) {
+        stop();
+        edit = false;
+        timeline->setValue(qBound(0, frame, project.count() - 1));
+        request();
+    }
+    void review() {
+        if (steps().empty()) {
+            note("Import artwork to check quality.");
+            return;
+        }
+        stop();
+        guard([&] {
+            check(snapshot.isValid(), "Cannot create validation folder");
+            QTemporaryDir dir;
+            check(dir.isValid(), "Cannot create validation folder");
+            project.save(dir.path());
+            auto proc = new QProcess(this);
+            auto dialog = new QProgressDialog("Checking source hashes, crop and resolution…", "Cancel",
+                                              0, 0, this);
+            dialog->setWindowModality(Qt::WindowModal);
+            dialog->show();
+            connect(dialog, &QProgressDialog::canceled, proc, &QProcess::kill);
+            connect(proc, &QProcess::finished, this,
+                    [this, proc, dialog, dirPath = dir.path()](int code, QProcess::ExitStatus) {
+                        QDir(dirPath).removeRecursively();
+                        auto warnings = QJsonDocument::fromJson(proc->readAllStandardOutput())
+                                            .object()["warnings"]
+                                            .toArray();
+                        QStringList lines;
+                        for (auto v : warnings)
+                            lines << v.toString();
+                        lines.removeDuplicates();
+                        auto err = QString::fromUtf8(proc->readAllStandardError());
+                        auto cancelled = dialog->wasCanceled();
+                        dialog->deleteLater();
+                        proc->deleteLater();
+                        if (!cancelled)
+                            QMessageBox::information(
+                                this, "Project review",
+                                code ? err
+                                : lines.isEmpty()
+                                    ? "Sources and routes passed. Review transitions in playback."
+                                    : lines.mid(0, 40).join("\n"));
+                    });
+            proc->start(QCoreApplication::applicationFilePath(), {"validate", "--project", dir.path()});
+            if (!proc->waitForStarted()) {
+                dialog->deleteLater();
+                proc->deleteLater();
+                check(false, "Cannot start review");
+            }
+            dir.setAutoRemove(false);
+        });
+    }
+    void graph() {
+        if (steps().empty())
+            return;
+        QDialog dialog(this);
+        dialog.setWindowTitle("Route map");
+        dialog.resize(900, 510);
+        auto layout = new QVBoxLayout(&dialog);
+        layout->addWidget(
+            new QLabel("Select a scene to jump to it, or start a new branch from that point."));
+        auto map = new QGraphicsScene(&dialog);
+        auto view = new QGraphicsView(map);
+        view->setRenderHint(QPainter::Antialiasing);
+        view->setDragMode(QGraphicsView::ScrollHandDrag);
+        view->setAccessibleName("Scene connections");
+        layout->addWidget(view);
+        int y = 0, maxWidth = 0;
+        QMap<QString, QPointF> shared;
+        QGraphicsItem *current = nullptr;
+        for (auto it = project.routes.cbegin(); it != project.routes.cend(); ++it) {
+            auto &v = it.value();
+            auto label = map->addSimpleText(it.key());
+            label->setBrush(QColor("#75e2cf"));
+            label->setPos(0, y);
+            int x = 0;
+            for (int j = 0; j < v.size(); j++, x += 190) {
+                auto &step = v[j];
+                auto &scene = project.scenes.constFind(step.scene).value();
+                auto rect =
+                    map->addRect(0, 0, 150, 62, QPen(QColor("#58999c")), QBrush(QColor("#223740")));
+                rect->setPos(x, y + 30);
+                rect->setFlag(QGraphicsItem::ItemIsSelectable);
+                rect->setData(0, it.key());
+                rect->setData(1, j);
+                rect->setToolTip(scene.file);
+                if (it.key() == project.active && j == row()) {
+                    current = rect;
+                    rect->setSelected(true);
+                }
+                QString text =
+                    QString("%1   %2").arg(j + 1).arg(QFileInfo(scene.file).completeBaseName());
+                auto title = new QGraphicsSimpleTextItem(
+                    fontMetrics().elidedText(text, Qt::ElideMiddle, 128), rect);
+                title->setBrush(Qt::white);
+                title->setPos(10, 9);
+                title->setAcceptedMouseButtons(Qt::NoButton);
+                auto detail = new QGraphicsSimpleTextItem(
+                    QString("%1%   %2").arg(step.r * 100, 0, 'f', 1).arg(step.transition), rect);
+                detail->setPos(10, 34);
+                detail->setBrush(QColor("#88dacf"));
+                detail->setAcceptedMouseButtons(Qt::NoButton);
+                if (j) {
+                    map->addLine(x - 40, y + 61, x, y + 61, QPen(QColor("#75e2cf"), 2));
+                    map->addPolygon(QPolygonF{{double(x - 9), double(y + 55)},
+                                              {double(x), double(y + 61)},
+                                              {double(x - 9), double(y + 67)}},
+                                    Qt::NoPen, QBrush(QColor("#75e2cf")));
+                }
+                QPointF center(x + 75, y + 61);
+                if (shared.contains(step.scene) && shared[step.scene].y() != center.y())
+                    map->addLine(QLineF(shared.value(step.scene), center),
+                                 QPen(QColor("#b18953"), 1, Qt::DashLine))
+                        ->setZValue(-1);
+                shared[step.scene] = center;
+            }
+            if (project.mode == "Loop") {
+                QPainterPath path;
+                path.moveTo(x - 40, y + 61);
+                path.lineTo(x - 20, y + 61);
+                path.lineTo(x - 20, y + 110);
+                path.lineTo(-18, y + 110);
+                path.lineTo(-18, y + 61);
+                path.lineTo(0, y + 61);
+                map->addPath(path, QPen(QColor("#75e2cf"), 1));
+            }
+            y += 140;
+            maxWidth = qMax(x, maxWidth);
+        }
+        map->setSceneRect(-25, -8, maxWidth + 40, y + 10);
+        auto buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        auto jump = buttons->addButton("Go to scene", QDialogButtonBox::AcceptRole);
+        auto fork = buttons->addButton("Branch here", QDialogButtonBox::ActionRole);
+        layout->addWidget(buttons);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        auto choose = [&](bool branch) {
+            auto selected = map->selectedItems();
+            if (selected.size() != 1)
                 return;
-            route->setCurrentText(item->parent()->text(0));
-            list->setCurrentRow(item->parent()->indexOfChild(item));
+            auto node = selected.first();
+            auto name = node->data(0).toString();
+            int i = node->data(1).toInt();
+            if (branch) {
+                QString next = QInputDialog::getText(&dialog, "New branch", "Name").trimmed();
+                if (next.isEmpty() || project.routes.contains(next))
+                    return;
+                change(
+                    [&] {
+                        project.routes[next] = project.routes.value(name).mid(0, i + 1);
+                        project.active = next;
+                    },
+                    true, i);
+            } else {
+                route->setCurrentText(name);
+                list->setCurrentRow(i);
+                edit = true;
+                sync();
+            }
             dialog.accept();
+        };
+        connect(jump, &QPushButton::clicked, &dialog, [&] { choose(false); });
+        connect(fork, &QPushButton::clicked, &dialog, [&] { choose(true); });
+        QTimer::singleShot(0, &dialog, [=] {
+            if (current)
+                view->centerOn(current);
         });
         dialog.exec();
     }
     void exportJob() {
         if (worker.state() != QProcess::NotRunning) {
-            worker.terminate();
-            QTimer::singleShot(1200, &worker, [this] {
-                if (worker.state() != QProcess::NotRunning)
+            guard([&] {
+                writeFile(controlPath, "cancel");
+                note("Cancelling after the current frame…");
+            });
+            const auto pid = worker.processId();
+            QTimer::singleShot(15000, &worker, [this, pid] {
+                if (worker.state() != QProcess::NotRunning && worker.processId() == pid)
                     worker.kill();
             });
             return;
@@ -500,19 +975,25 @@ class Editor : public QMainWindow {
         if (steps().empty())
             return;
         guard([&] {
-            QString preset =
-                QInputDialog::getItem(this, "Export", "Output profile",
-                                      {"1080p-webm", "720p-webm", "png-sequence"}, 0, false);
+            QString preset = QInputDialog::getItem(
+                this, "Export", "Output profile",
+                {"1080p-webm", "720p-webm", "2160p-webm", "png-sequence"}, 0, false);
             if (preset.isEmpty())
                 return;
             auto out = QFileDialog::getSaveFileName(
                 this, "Choose new output", preset == "png-sequence" ? "Frames" : "Journey.webm");
             if (out.isEmpty())
                 return;
+            if (preset != "png-sequence" && !out.endsWith(".webm", Qt::CaseInsensitive))
+                out += ".webm";
             QSize estimate(project.w, project.h);
             if (preset != "png-sequence") {
-                int side = preset == "720p-webm" ? 1280 : 1920;
+                int side = preset == "720p-webm" ? 1280 : preset == "2160p-webm" ? 3840 : 1920;
                 estimate.scale(side, side, Qt::KeepAspectRatio);
+                if (qint64(estimate.width()) * estimate.height() > 8294400)
+                    estimate.scale(2880, 2880, Qt::KeepAspectRatio);
+                estimate.setWidth(estimate.width() & ~1);
+                estimate.setHeight(estimate.height() & ~1);
             }
             qint64 total = qint64(estimate.width()) * estimate.height() * 4 * project.count();
             if (QMessageBox::question(this, "Confirm export",
@@ -525,12 +1006,17 @@ class Editor : public QMainWindow {
                 return;
             check(snapshot.isValid(), "No scratch directory");
             project.save(snapshot.path());
+            controlPath = snapshot.filePath("action");
+            writeFile(controlPath, "run");
+            paused = false;
             progress.clear();
-            worker.start(
-                QCoreApplication::applicationFilePath(),
-                {"render", "--project", snapshot.path(), "--preset", preset, "--out", out, "--resume"});
+            worker.start(QCoreApplication::applicationFilePath(),
+                         {"render", "--project", snapshot.path(), "--preset", preset, "--out", out,
+                          "--resume", "--control", controlPath});
             check(worker.waitForStarted(), "Cannot launch worker");
             exportButton->setText("Cancel");
+            pauseButton->setText("Pause export");
+            pauseButton->show();
             note("Validating sources…");
         });
     }
@@ -545,7 +1031,10 @@ class Editor : public QMainWindow {
     }
 
   public:
-    ~Editor() override { previewPool.waitForDone(); }
+    ~Editor() override {
+        previewPool.waitForDone();
+        assets.waitForDone();
+    }
     bool smoke() {
         if (canvas->image.isNull() || steps().size() < 3)
             return false;
@@ -563,7 +1052,14 @@ class Editor : public QMainWindow {
         return ok;
     }
     Editor(QString file) {
-        resize(1320, 830);
+        previewPool.setMaxThreadCount(1);
+        assets.setMaxThreadCount(1);
+        canvas->setFocusPolicy(Qt::StrongFocus);
+        canvas->setAccessibleName("Portal canvas");
+        list->setAccessibleName("Ordered scenes");
+        timeline->setAccessibleName("Journey frame");
+        connect(list->verticalScrollBar(), &QScrollBar::valueChanged, this, [this] { thumbs(); });
+        resize(1380, 880);
         setMinimumSize(910, 630);
         auto root = new QWidget;
         setCentralWidget(root);
@@ -588,12 +1084,14 @@ class Editor : public QMainWindow {
         };
         top->addWidget(heading("  Ω   INFINITE ZOOM   "));
         top->addWidget(title);
+        title->setMaximumWidth(180);
         top->addStretch();
         button(
             top, "New",
             [&] {
                 if (discard()) {
                     stop();
+                    ++generation;
                     project = Project();
                     path.clear();
                     dirty = false;
@@ -615,12 +1113,94 @@ class Editor : public QMainWindow {
         button(top, "Package", [&] {
             auto f = QFileDialog::getSaveFileName(this, "Portable project", "Journey.ozmp");
             if (!f.isEmpty())
-                guard([&] { bundle(project, f); });
+                guard([&] {
+                    if (!f.endsWith(".ozmp", Qt::CaseInsensitive))
+                        f += ".ozmp";
+                    check(!QFileInfo::exists(f), "Choose a new package filename");
+                    auto job = new QProcess(this);
+                    auto dir = std::make_shared<QTemporaryDir>();
+                    check(dir->isValid(), "Cannot create portable snapshot");
+                    project.save(dir->path());
+                    connect(job, &QProcess::finished, this,
+                            [this, job, dir, f](int code, QProcess::ExitStatus status) {
+                                note(!code && status == QProcess::NormalExit
+                                         ? "Saved " + f
+                                         : "Package failed. " +
+                                               QString::fromUtf8(job->readAllStandardError()));
+                                job->deleteLater();
+                            });
+                    job->start(QCoreApplication::applicationFilePath(),
+                               {"package", "--project", dir->path(), "--out", f});
+                    check(job->waitForStarted(), "Cannot start packaging");
+                    note("Packaging artwork…");
+                });
         });
         button(top, "Undo", [&] { history(true); }, "Ctrl+Z");
         button(top, "Redo", [&] { history(false); }, "Ctrl+Shift+Z");
+        pauseButton = button(top, "Pause export", [&] {
+            guard([&] {
+                writeFile(controlPath, paused ? "run" : "pause");
+                paused = !paused;
+                pauseButton->setText(paused ? "Resume export" : "Pause export");
+            });
+        });
+        pauseButton->hide();
         exportButton = button(top, "Export", [&] { exportJob(); }, "Ctrl+E");
         exportButton->setObjectName("accent");
+        auto tools = menuBar()->addMenu("&Journey");
+        tools->addAction("Camera keyframes", this, [&] { inspectMove(); }, QKeySequence("Ctrl+K"));
+        tools->addAction("Route map", this, [&] { graph(); }, QKeySequence("Ctrl+G"));
+        tools->addAction("Check project quality", this, [&] { review(); }, QKeySequence("Ctrl+R"));
+        tools->addAction("Check loop", this, [&] { checkLoop(); });
+        tools->addAction("Import folder…", this, [&] {
+            auto path = QFileDialog::getExistingDirectory(this, "Artwork folder");
+            if (path.isEmpty())
+                return;
+            QDir dir(path);
+            QStringList files;
+            for (auto &f : dir.entryInfoList({"*.png", "*.jpg", "*.jpeg", "*.webp", "*.svg"},
+                                             QDir::Files, QDir::Name | QDir::IgnoreCase))
+                files << f.absoluteFilePath();
+            addFiles(files);
+        });
+        auto view = menuBar()->addMenu("&View");
+        auto safe = view->addAction(
+            "Safe area", this,
+            [&] {
+                canvas->safe = !canvas->safe;
+                canvas->update();
+            },
+            QKeySequence("Ctrl+L"));
+        safe->setCheckable(true);
+        auto high = view->addAction("High contrast");
+        high->setCheckable(true);
+        connect(high, &QAction::toggled, this, [this](bool on) {
+            setStyleSheet(
+                on ? "QWidget {color:white;background:black;} QPushButton,QComboBox,QDoubleSpinBox "
+                     "{border:1px solid white;} QWidget:focus {border:2px solid #fcdb51;} "
+                     "QListWidget::item:selected {background:#185c67;}"
+                   : "");
+        });
+        view->addAction(
+            "Step back", this, [&] { seek(timeline->value() - 1); }, QKeySequence("Ctrl+Left"));
+        view->addAction(
+            "Step forward", this, [&] { seek(timeline->value() + 1); }, QKeySequence("Ctrl+Right"));
+        view->addAction("First frame", this, [&] { seek(0); }, QKeySequence("Home"));
+        view->addAction("Last frame", this, [&] { seek(project.count() - 1); }, QKeySequence("End"));
+        auto help = menuBar()->addMenu("&Help");
+        help->addAction(
+            "Guided workflow", this,
+            [&] {
+                QMessageBox::information(
+                    this, "Create a journey",
+                    "1. Import artwork or open a demo. Order scenes with Up and Down.\n2. Drag the "
+                    "cyan portal to frame the next scene. Resize from its corner. Arrow keys nudge the "
+                    "focused canvas. Shift increases the step.\n3. Set duration and direction. Ctrl+K "
+                    "adds camera keys.\n4. Press Space to play, F to edit. Run Ctrl+R to check "
+                    "quality.\n5. Save with Ctrl+S and export with Ctrl+E. Choose the same output to "
+                    "resume after interruption.");
+            },
+            QKeySequence("F1"));
         auto split = new QSplitter;
         layout->addWidget(split, 1);
         auto left = new QWidget;
@@ -646,7 +1226,28 @@ class Editor : public QMainWindow {
                 change([&] { project.active = s; }, true, 0);
         });
         list->setIconSize({76, 46});
+        list->setUniformItemSizes(true);
         nav->addWidget(list, 1);
+        auto search = new QLineEdit;
+        search->setPlaceholderText("Find a scene…");
+        search->setClearButtonEnabled(true);
+        nav->insertWidget(2, search);
+        connect(search, &QLineEdit::textChanged, this, [&](QString term) {
+            for (int i = 0; i < list->count(); i++) {
+                auto item = list->item(i);
+                item->setHidden(
+                    !term.isEmpty() && !item->text().contains(term, Qt::CaseInsensitive) &&
+                    !QFileInfo(item->toolTip()).fileName().contains(term, Qt::CaseInsensitive));
+            }
+            thumbs();
+        });
+        connect(search, &QLineEdit::returnPressed, this, [&] {
+            for (int i = 0; i < list->count(); i++)
+                if (!list->item(i)->isHidden()) {
+                    list->setCurrentRow(i);
+                    break;
+                }
+        });
         connect(list, &QListWidget::currentRowChanged, this, [&](int r) {
             if (!syncing && r >= 0) {
                 stop();
@@ -658,18 +1259,7 @@ class Editor : public QMainWindow {
             nav, "+   Import artwork",
             [&] {
                 auto files = QFileDialog::getOpenFileNames(this, "Import in order", {}, filters);
-                if (files.empty())
-                    return;
-                change(
-                    [&] {
-                        for (auto &f : files) {
-                            auto a = importAsset(f);
-                            project.scenes[a.id] = a;
-                            steps().append(Step{a.id});
-                        }
-                    },
-                    true, qMax(0, row()));
-                backup();
+                addFiles(files);
             },
             "Ctrl+I")
             ->setObjectName("accent");
@@ -700,7 +1290,8 @@ class Editor : public QMainWindow {
             if (k >= 0)
                 change([&] { steps().append(Step{ids[k]}); }, true, steps().size());
         });
-        button(nav, "Route connections", [&] { graph(); });
+        button(nav, "Route map", [&] { graph(); });
+        button(nav, "Check quality", [&] { review(); });
         button(nav, "Open demo", [&] {
             auto choice = QInputDialog::getItem(this, "Examples", "Choose an illustration",
                                                 {"Journey", "InfiniteBook", "Five"}, 0, false);
@@ -738,6 +1329,8 @@ class Editor : public QMainWindow {
                     return;
                 edit = false;
                 base = timeline->value() == timeline->maximum() ? 0 : timeline->value();
+                shown = dropped = 0;
+                lastShown = -1;
                 elapsed.start();
                 play->setText("Pause");
                 request();
@@ -751,9 +1344,17 @@ class Editor : public QMainWindow {
                 sync();
             },
             "F");
+        button(transport, "Keys", [&] {
+            if (row() >= 0) {
+                edit = true;
+                sync();
+                inspectMove();
+            }
+        });
         button(transport, "Check loop", [&] { checkLoop(); });
         transport->addStretch();
-        quality->addItems({"540p proxy", "720p proxy", "Full"});
+        bar->insertWidget(1, qualityInfo);
+        quality->addItems({"Auto", "540p proxy", "720p proxy", "Full"});
         transport->addWidget(quality);
         connect(quality, &QComboBox::currentIndexChanged, this, [&] { request(); });
         auto scroll = new QScrollArea;
@@ -820,7 +1421,20 @@ class Editor : public QMainWindow {
         field("Hold", 0, 3600, [&](double v) { steps()[row()].hold = v; });
         auto extra = new QVBoxLayout;
         form->addRow(extra);
-        button(extra, "Edit polygon mask", [&] {
+        button(extra, "Camera keyframes…", [&] { inspectMove(); });
+        button(extra, "Draw / reset mask", [&] {
+            if (row() < 0)
+                return;
+            change([&] {
+                auto &m = steps()[row()].mask;
+                if (m.empty())
+                    m = QPolygonF{{.5, 0}, {1, .5}, {.5, 1}, {0, .5}};
+                else
+                    m.clear();
+            });
+            note("Drag gold vertices. Double-click to insert a point. Right-click to remove one.");
+        });
+        button(extra, "Mask coordinates…", [&] {
             if (row() < 0)
                 return;
             Arr pts;
@@ -858,7 +1472,10 @@ class Editor : public QMainWindow {
                 return;
             auto f = QFileDialog::getOpenFileName(this, "Overlay", {}, filters);
             if (!f.isEmpty())
-                change([&] { scene().overlays << importAsset(f).file; });
+                change([&] {
+                    ImagePipe::thumb(f);
+                    scene().overlays << f;
+                });
         });
         button(layers, "Relink artwork", [&] {
             if (row() < 0)
@@ -867,12 +1484,46 @@ class Editor : public QMainWindow {
             if (!f.isEmpty())
                 change(
                     [&] {
-                        auto a = importAsset(f);
-                        scene().file = a.file;
+                        auto a = ImagePipe::thumb(f, true);
+                        scene().file = f;
                         scene().hash = a.hash;
                     },
                     true);
         });
+        button(layers, "Remove last overlay", [&] {
+            if (row() >= 0 && !scene().overlays.empty())
+                change([&] { scene().overlays.removeLast(); });
+        });
+        auto trackbar = new QHBoxLayout;
+        layout->addLayout(trackbar);
+        trackbar->addWidget(heading("  TRACKS   "));
+        button(
+            trackbar, "Captions",
+            [&] {
+                if (steps().isEmpty())
+                    return;
+                stop();
+                auto draft = project;
+                auto frame = timeline->value();
+                if (captionDialog(this, draft, frame)) {
+                    change([&] { project = draft; });
+                    seek(frame);
+                }
+            },
+            "Ctrl+T");
+        button(
+            trackbar, "Narration",
+            [&] {
+                if (steps().isEmpty())
+                    return;
+                stop();
+                auto draft = project;
+                if (audioDialog(this, draft))
+                    change([&] { project = draft; });
+            },
+            "Ctrl+M");
+        trackbar->addWidget(tracks);
+        trackbar->addStretch();
         layout->addWidget(ribbon);
         ribbon->seek = [&](int x) {
             stop();
@@ -921,13 +1572,19 @@ class Editor : public QMainWindow {
                 auto pos = progress.indexOf('\n');
                 auto o = QJsonDocument::fromJson(progress.left(pos)).object();
                 progress.remove(0, pos + 1);
-                if (o.contains("frame"))
+                if (o["stage"] == "paused")
+                    note("Checkpoint saved. Export paused.");
+                else if (o["stage"] == "encoding") {
+                    pauseButton->hide();
+                    note("Encoding and checking video…");
+                } else if (o.contains("frame"))
                     note(QString("Rendering %1 / %2").arg(o["frame"].toInt()).arg(o["total"].toInt()));
                 else
                     note("Encoding and checking video…");
             }
         });
         connect(&worker, &QProcess::finished, this, [&](int code, QProcess::ExitStatus st) {
+            pauseButton->hide();
             exportButton->setText("Export");
             note(!code && st == QProcess::NormalExit
                      ? "Export complete"
@@ -942,6 +1599,13 @@ class Editor : public QMainWindow {
 };
 } // namespace oz
 int main(int argc, char **argv) {
+    if (argc > 1 && QStringList{"image-worker", "render"}.contains(QString::fromLocal8Bit(argv[1]))) {
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+        QGuiApplication app(argc, argv);
+        if (app.arguments().at(1) == "image-worker")
+            return oz::serveImages();
+        return oz::cli(app.arguments());
+    }
     if (argc > 1 && QStringList{"validate", "inspect", "render", "package", "unpack"}.contains(
                         QString::fromLocal8Bit(argv[1]))) {
         QCoreApplication app(argc, argv);
@@ -952,6 +1616,9 @@ int main(int argc, char **argv) {
     app.setStyle("Fusion");
     app.setStyleSheet(R"(
  QWidget{background:#191e26;color:#dce4ed;font-size:13px;}
+ QLineEdit,QTableWidget{background:#121820;padding:5px;border:1px solid #354150;border-radius:4px;}
+ QComboBox QAbstractItemView::item:selected,QMenu::item:selected{background:#24534f;}
+ QMenu::item{padding:6px 25px 6px 12px;} QPushButton:focus,QComboBox:focus,QLineEdit:focus,QDoubleSpinBox:focus{border:1px solid #65dfcc;}
  QLabel#heading{color:#71e3d6;font-weight:700;font-size:12px;letter-spacing:1px;padding:7px 0;}
  QPushButton,QComboBox,QDoubleSpinBox{background:#29323e;padding:7px;border-radius:5px;border:1px solid #354150;}
  QPushButton:hover{background:#3c4a59;}QPushButton#accent{background:#54decb;color:#092321;font-weight:bold;}

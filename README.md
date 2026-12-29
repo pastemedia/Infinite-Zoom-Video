@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-0.2.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-0.2.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-0.2.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. For an upgrade, uninstall any earlier development build first.
+For a silent install use `msiexec /i OmegaZoom-1.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading from 0.2.0.
 
 ## Try the editor
 
@@ -22,6 +22,14 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
 
+## V1 editing and review
+
+- Press F1 for help. Import a folder or a selection. Preview resolution adapts during playback. Ctrl+Left and Ctrl+Right step through frames.
+- Ctrl+K opens camera keyframes. Add offsets along a move and adjust pan, zoom stops and angle. In placement mode drag gold mask vertices, double-click to insert and right-click to remove. Focus the canvas and use arrows to nudge a portal.
+- Ctrl+G opens the route map. Ctrl+R checks source files and framing. Use the View menu for guides and high contrast.
+- Ctrl+T adds captions. Review font coverage on the export PC because glyphs depend on installed fonts. Ctrl+M attaches one local mono or stereo PCM WAV with timing, gain and fade controls. Playback in the editor is silent. Only WebM carries audio.
+- Pause or cancel while producing frames. CLI users can pass `--control path.txt` and write `pause`, `run` or `cancel` to that file. Final encoding may take additional time.
+
 ## Build on Windows x64
 
 Use a Visual Studio 2022 x64 Developer PowerShell with the C++ workload, Qt 6.8.2 MSVC x64, Git, CMake 3.22+ and Ninja. Set CMAKE_PREFIX_PATH to the Qt installation and VCPKG_ROOT to a bootstrapped vcpkg checkout. The CI workflow shows the pinned checkout. Qt is installed separately from the manifest dependencies.
@@ -33,7 +41,7 @@ ctest --preset windows
 build/windows/omegazoom.exe examples/Journey.ozm
 ```
 
-Ensure the Qt bin directory is on PATH for development tests. The MSVC CI artifact is for source compatibility and excludes the encoder. For the complete offline MSI, use the [Windows packaging guide](packaging/windows/README.md). The cross-build ships a dedicated FFmpeg configuration with its own VP9 encoder and probe.
+Ensure the Qt bin directory is on PATH for development tests. The MSVC CI artifact is for source compatibility and excludes the encoder. For the complete offline MSI, use the [Windows packaging guide](packaging/windows/README.md). The cross-build ships a dedicated FFmpeg configuration with its own VP9 and Opus encoders and probe.
 
 ## Build on Linux
 
@@ -62,13 +70,13 @@ The CLI emits JSON lines on stdout and errors on stderr. Exit codes are 0 succes
 
 ## Projects and recovery
 
-The project folder stores version 1 JSON and a previous-save backup. Relative source references resolve from the JSON file's directory. External files stay in place. Autosaves run every minute while dirty, retaining ten. A saved project offers a newer recovery snapshot on reopen. Before first save, recovery files are under the application's local data folder in a project-specific autosave directory. Open an autosave JSON manually and use Save as. For manual recovery of project.json.bak, copy it over a damaged project.json after preserving both files.
+The project folder stores version 2 JSON and a previous-save backup. Saving over a version 1 project also keeps a .v1.bak file. Relative source references resolve from the JSON file's directory. External files stay in place. Autosaves run every minute while dirty, retaining ten. A saved project offers a newer recovery snapshot on reopen. Before first save, recovery files are under the application's local data folder in a project-specific autosave directory. Open an autosave JSON manually and use Save as. For manual recovery of project.json.bak, copy it over a damaged project.json after preserving both files.
 
-A job stores a snapshot, hashes and a checksum per committed PNG. A checkpoint commits every 60 frames and at the end. A video becomes visible at the destination after FFprobe checks and first/last seek tests. If settings, sources or the renderer change, start a new destination. Keep backups and use trusted local projects. The editor decodes assets in process.
+A job stores a snapshot, hashes and a checksum per committed PNG. A checkpoint commits every 60 frames and at the end. A video becomes visible at the destination after FFprobe checks and first/last seek tests. If settings, sources or the renderer change, start a new destination. Keep backups and use trusted local projects. Preview frames and thumbnails use separate worker processes. These processes have the same file permissions as the editor.
 
 ## Limits of this build
 
-- 32 million source pixels per raster. WebP files and portable assets have a 128 MiB limit. SVG uses a constrained 2 MiB subset with shapes, groups, paths and gradients. Convert text to paths. Scripts, embedded images, stylesheets and external references are rejected.
-- Canvas presets are 1920×1080, 1080×1920 and 1080 square. WebM profiles fit the long edge to 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. No soundtrack is generated.
+- 32 million pixels per raster, extended to 256 million for normal-orientation JPEGs with regional decoding. WebP files and portable assets have a 128 MiB limit. SVG uses a constrained 2 MiB subset with shapes, groups, paths and gradients. Convert text to paths. Scripts, embedded images, stylesheets and external references are rejected.
+- Canvas presets are 1920×1080, 1080×1920 and 1080 square. WebM profiles fit the long edge to 3840, 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. The 2160p-webm preset needs considerable disk space for intermediate PNGs.
 - A route has up to 4096 steps. Each frame draws up to 16 visible levels. An illustrated loop works best with nested portals well below full size. Large rotation can reveal the backdrop. Review the rendered transition visually.
 - This is a developer build. Installation, commercial redistribution, accessibility and low-memory targets still require qualification.

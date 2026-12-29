@@ -1,4 +1,5 @@
 #include "core/studio.h"
+#include <QGuiApplication>
 #include <QSvgRenderer>
 #include <webp/decode.h>
 namespace oz {
@@ -31,6 +32,72 @@ static QByteArray svg(QString file) {
     }
     check(!r.hasError() && QSvgRenderer(b).isValid(), "Invalid SVG");
     return b;
+}
+static bool jpeg(QString f) {
+    QFile file(f);
+    return file.open(QIODevice::ReadOnly) && file.read(2) == QByteArray::fromHex("ffd8");
+}
+QSize assetSize(QString f) {
+    check(QFileInfo(f).isFile(), "Missing asset: " + f);
+    if (f.endsWith(".svg", Qt::CaseInsensitive))
+        return QSvgRenderer(svg(f)).defaultSize();
+    if (f.endsWith(".webp", Qt::CaseInsensitive)) {
+        QFile file(f);
+        check(file.open(QIODevice::ReadOnly), "Cannot read WebP");
+        auto b = file.read(65536);
+        int w = 0, h = 0;
+        check(WebPGetInfo(reinterpret_cast<const uint8_t *>(b.constData()), b.size(), &w, &h),
+              "Invalid WebP");
+        return {w, h};
+    }
+    QImageReader reader(f, jpeg(f) ? "jpeg" : "png");
+    reader.setAutoDetectImageFormat(false);
+    auto size = reader.size();
+    check(size.isValid(), "Invalid raster image: " + f);
+    if (int(reader.transformation()) & 4)
+        size.transpose();
+    return size;
+}
+void validateAudio(QString path) {
+    QFile f(path);
+    check(f.open(QIODevice::ReadOnly) && f.size() >= 44 && f.size() <= (128 << 20),
+          "Missing or oversized WAV file");
+    auto header = f.read(12);
+    check(header.left(4) == "RIFF" && header.mid(8, 4) == "WAVE", "Expected a RIFF WAV file");
+    bool valid = false;
+    while (f.pos() + 8 <= f.size()) {
+        auto tag = f.read(4);
+        QDataStream stream(&f);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        quint32 n;
+        stream >> n;
+        auto next = f.pos() + qint64(n);
+        check(next <= f.size(), "Truncated WAV chunk");
+        if (tag == "fmt " && n >= 16) {
+            quint16 type, channels, align, bits;
+            quint32 rate, bytes;
+            stream >> type >> channels >> rate >> bytes >> align >> bits;
+            valid = ((type == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) ||
+                     (type == 3 && bits == 32)) &&
+                    channels >= 1 && channels <= 2 && rate >= 8000 && rate <= 192000 &&
+                    align == channels * bits / 8 && bytes == rate * align;
+        }
+        if (tag == "data" && n && valid)
+            return;
+        check(f.seek(next + n % 2), "Invalid WAV");
+    }
+    check(false, "Use mono or stereo PCM WAV (8 to 192 kHz)");
+}
+static bool regional(QString file, QSize size) {
+    if (qint64(size.width()) * size.height() <= 32000000)
+        return false;
+    QImageReader reader(file, "jpeg");
+    reader.setAutoDetectImageFormat(false);
+    check(jpeg(file) && qint64(size.width()) * size.height() <= 256000000 &&
+              reader.transformation() == QImageIOHandler::TransformationNone &&
+              reader.supportsOption(QImageIOHandler::ClipRect),
+          "Over 32 MP requires a normal orientation JPEG up to 256 MP");
+    return true;
 }
 static QImage raster(QString f) {
     QImage img;
@@ -71,7 +138,7 @@ Scene importAsset(QString file) {
     s.hash = digest(s.file);
     if (file.endsWith(".svg", Qt::CaseInsensitive))
         svg(file);
-    else
+    else if (!regional(file, assetSize(file)))
         raster(file);
     return s;
 }
@@ -103,6 +170,52 @@ void Renderer::drawAsset(QPainter &p, QString file, bool fit) {
         p.drawImage(destination(cached->size()), *cached);
         return;
     }
+    // Oversized JPEGs decode only a scaled view or an aligned, visible source region.
+    if (!pyramids.contains(key)) {
+        auto original = assetSize(file);
+        if (regional(file, original)) {
+            auto dst = destination(original);
+            auto tr = p.transform();
+            double ratio = dst.width() * std::hypot(tr.m11(), tr.m12()) / original.width();
+            int div = 1;
+            while (div < 8 && ratio * div <= .5)
+                div *= 2;
+            QSize level((original.width() + div - 1) / div, (original.height() + div - 1) / div);
+            p.save();
+            p.translate(dst.topLeft());
+            p.scale(dst.width() / level.width(), dst.height() / level.height());
+            auto area =
+                p.transform().inverted().mapRect(canvas).toAlignedRect().intersected(QRect({}, level));
+            constexpr int edge = 1024;
+            for (int y = area.top() / edge * edge; y <= area.bottom(); y += edge)
+                for (int x = area.left() / edge * edge; x <= area.right(); x += edge) {
+                    QRect tile = QRect(x - 2, y - 2, edge + 4, edge + 4).intersected(QRect({}, level));
+                    auto id = key + QString("/%1/%2/%3").arg(div).arg(x).arg(y);
+                    QImage part;
+                    if (auto found = cache.object(id))
+                        part = *found;
+                    else {
+                        QImageReader reader(file, "jpeg");
+                        reader.setAutoDetectImageFormat(false);
+                        QRect source(tile.topLeft() * div, tile.size() * div);
+                        reader.setClipRect(source.intersected(QRect({}, original)));
+                        reader.setScaledSize(tile.size());
+                        part = reader.read();
+                        check(!part.isNull(), "Cannot read JPEG region");
+                        if (part.colorSpace().isValid())
+                            part.convertToColorSpace(QColorSpace::SRgb);
+                        cache.insert(id, new QImage(part), int(part.sizeInBytes() / 1024 + 1));
+                    }
+                    p.save();
+                    p.setRenderHint(QPainter::Antialiasing, false);
+                    p.setClipRect(QRect(x, y, edge, edge), Qt::IntersectClip);
+                    p.drawImage(tile.topLeft(), part);
+                    p.restore();
+                }
+            p.restore();
+            return;
+        }
+    }
     constexpr int tile = 512;
     auto tileKey = [](QString root, int l, int x, int y) {
         return root + QString("/%1-%2-%3").arg(l).arg(x).arg(y);
@@ -120,14 +233,24 @@ void Renderer::drawAsset(QPainter &p, QString file, bool fit) {
         check(scratch.isValid() &&
                   QStorageInfo(scratch.path()).bytesAvailable() > 2 * image.sizeInBytes(),
               "Insufficient tile storage");
+        constexpr qint64 limit = 1024LL * 1024 * 1024;
+        while (!recency.empty() && scratchBytes + 2 * image.sizeInBytes() > limit) {
+            auto victim = recency.takeFirst();
+            auto removed = pyramids.take(victim);
+            check(QDir(removed.path).removeRecursively(), "Cannot evict old tiles");
+            scratchBytes -= removed.bytes;
+        }
+        QTemporaryDir building(scratch.filePath("tiles-XXXXXX"));
+        check(building.isValid(), "Cannot allocate tile folder");
         Pyramid pyramid;
-        pyramid.path = scratch.filePath(uuid());
+        pyramid.path = building.path();
         check(QDir().mkpath(pyramid.path), "Cannot create tile storage");
         for (int l = 0;; l++) {
             pyramid.sizes << image.size();
             for (int y = 0; y < image.height(); y += tile)
                 for (int x = 0; x < image.width(); x += tile) {
                     auto part = image.copy(padded(image.size(), x, y));
+                    pyramid.bytes += part.sizeInBytes();
                     writeFile(tileKey(pyramid.path, l, x, y),
                               QByteArray::fromRawData(reinterpret_cast<const char *>(part.constBits()),
                                                       part.sizeInBytes()));
@@ -138,7 +261,11 @@ void Renderer::drawAsset(QPainter &p, QString file, bool fit) {
                                  Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         }
         pyramids[key] = pyramid;
+        building.setAutoRemove(false);
+        scratchBytes += pyramid.bytes;
     }
+    recency.removeAll(key);
+    recency.append(key);
     const auto &pyramid = pyramids.constFind(key).value();
     QRectF dst = destination(pyramid.sizes.first());
     double pixels = dst.width() * std::hypot(p.transform().m11(), p.transform().m12());
@@ -184,25 +311,86 @@ QImage Renderer::thumb(QString file, QSize size) {
     if (file.endsWith(".svg", Qt::CaseInsensitive))
         drawAsset(p, file, true);
     else {
-        auto asset = raster(file);
+        QImage asset;
+        if (jpeg(file)) {
+            auto original = assetSize(file);
+            regional(file, original);
+            QImageReader reader(file, "jpeg");
+            reader.setAutoTransform(true);
+            reader.setScaledSize(reader.size().scaled(size, Qt::KeepAspectRatio));
+            asset = reader.read();
+            check(!asset.isNull(), "Thumbnail decode failed");
+        } else
+            asset = raster(file);
         QRectF dst({}, asset.size().scaled(size, Qt::KeepAspectRatio));
         dst.moveCenter(QRectF(img.rect()).center());
         p.drawImage(dst, asset);
     }
     return img;
 }
-static void grade(QImage &img, const Scene &s) {
-    if (!s.exposure && !s.warmth)
-        return;
-    double k = std::exp2(s.exposure);
-    for (int y = 0; y < img.height(); y++) {
-        auto line = reinterpret_cast<QRgb *>(img.scanLine(y));
-        for (int x = 0; x < img.width(); x++) {
-            QRgb c = line[x];
-            line[x] =
-                qRgb(qMin(255, int(qRed(c) * k * (1 + s.warmth * .35))), qMin(255, int(qGreen(c) * k)),
-                     qMin(255, int(qBlue(c) * k * (1 - s.warmth * .35))));
+// Convert sRGB into linear-light channel values before exposure and alpha blending.
+static double linear(int v) {
+    static const auto values = []() {
+        std::array<double, 256> a{};
+        for (int i = 0; i < 256; ++i) {
+            double x = i / 255.;
+            a[i] = x <= .04045 ? x / 12.92 : std::pow((x + .055) / 1.055, 2.4);
         }
+        return a;
+    }();
+    return values[v];
+}
+static int encoded(double v) {
+    static const auto values = []() {
+        std::array<int, 65536> a{};
+        for (int i = 0; i < 65536; ++i) {
+            double x = i / 65535.;
+            a[i] = qRound(255 * (x <= .0031308 ? 12.92 * x : 1.055 * std::pow(x, 1 / 2.4) - .055));
+        }
+        return a;
+    }();
+    return values[qRound(qBound(0., v, 1.) * 65535)];
+}
+static QRgb mix(QRgb a, QRgb b, double t) {
+    if (t >= 1)
+        return b;
+    if (t <= 0)
+        return a;
+    auto channel = [&](int x, int y) { return encoded(linear(x) * (1 - t) + linear(y) * t); };
+    return qRgb(channel(qRed(a), qRed(b)), channel(qGreen(a), qGreen(b)), channel(qBlue(a), qBlue(b)));
+}
+static void titles(QImage &img, const Project &p, int frame) {
+    for (const auto &c : p.captions) {
+        if (frame < c.first || frame >= c.last)
+            continue;
+        check(qobject_cast<QGuiApplication *>(QCoreApplication::instance()),
+              "Caption rendering requires Qt Gui");
+        QPainter painter(&img);
+        painter.setRenderHint(QPainter::TextAntialiasing);
+        QFont font;
+        font.setBold(true);
+        font.setPixelSize(qMax(6, qRound(c.height * img.height())));
+        painter.setFont(font);
+        int flags = Qt::TextWordWrap | Qt::AlignCenter;
+        QRectF space(0, 0, img.width() * .84, img.height() * .8);
+        auto rect = painter.boundingRect(space, flags, c.text);
+        while ((rect.width() > space.width() || rect.height() > space.height()) &&
+               font.pixelSize() > 6) {
+            font.setPixelSize(qMax(6, font.pixelSize() * 9 / 10));
+            painter.setFont(font);
+            rect = painter.boundingRect(space, flags, c.text);
+        }
+        rect.moveCenter(
+            {img.width() * .5, qBound(rect.height() / 2 + img.height() * .04, c.y * img.height(),
+                                      qMax(rect.height() / 2 + img.height() * .04,
+                                           img.height() * .96 - rect.height() / 2))});
+        double margin = font.pixelSize() * .32;
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(5, 10, 18, 190));
+        painter.drawRoundedRect(rect.adjusted(-margin, -margin / 2, margin, margin / 2), margin,
+                                margin);
+        painter.setPen(Qt::white);
+        painter.drawText(rect, flags, c.text);
     }
 }
 QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize size) {
@@ -214,72 +402,67 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
     QRectF canvas(QPointF(), QSizeF(size.width(), size.height()));
     QPainterPath clip;
     clip.addRect(canvas);
+    QImage background;
+    QTransform boundary;
+    QPainterPath apertureClip;
     for (int depth = 0; depth < 16; depth++) {
         int i = (start + depth) % steps.size();
         const Step &s = steps[i];
         auto &scene = pr.scenes.constFind(s.scene).value();
-        const Step &prev = steps[(i + steps.size() - 1) % steps.size()];
-        double progress = depth == 1 ? u : 0;
-        bool blend = depth && prev.transition != "Hard";
-        bool layer = blend || scene.exposure || scene.warmth;
-        QImage temp;
-        if (layer) {
-            temp = QImage(size, QImage::Format_RGB32);
-            temp.fill(0xff10141a);
+        // Render each complete source into a transparent layer, then composite in
+        // linear light. Defer the active transition until descendants are present.
+        if (depth == 1 && steps[start].transition != "Hard") {
+            background = out;
+            boundary = matrix.inverted();
+            apertureClip = clip;
         }
-        {
-            QPainter p(layer ? &temp : &out);
-            p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-            p.setClipPath(clip);
-            p.setTransform(matrix);
-            p.fillRect(canvas, QColor("#10141a"));
-            drawAsset(p, scene.file, scene.fit);
-            for (auto &l : scene.overlays)
-                drawAsset(p, l, scene.fit);
-        }
-        if (layer) {
-            grade(temp, scene);
-            QRectF bounds = matrix.mapRect(canvas);
-            if (blend) {
-                // Mix the aperture in linear light, then composite through the polygon.
-                static const auto lut = []() {
-                    std::array<double, 256> a{};
-                    for (int i = 0; i < 256; i++) {
-                        double v = i / 255.;
-                        a[i] = v <= .04045 ? v / 12.92 : std::pow((v + .055) / 1.055, 2.4);
-                    }
-                    return a;
-                }();
-                auto region = clip.boundingRect().toAlignedRect().intersected(out.rect());
-                for (int y = region.top(); y <= region.bottom(); y++) {
-                    auto a = reinterpret_cast<QRgb *>(out.scanLine(y)),
-                         b = reinterpret_cast<QRgb *>(temp.scanLine(y));
-                    for (int x = region.left(); x <= region.right(); x++) {
-                        double d = std::min({x + .5 - bounds.left(), bounds.right() - x - .5,
-                                             y + .5 - bounds.top(), bounds.bottom() - y - .5});
-                        double t = prev.transition == "Dissolve"
-                                       ? progress
-                                       : qBound(0.,
-                                                d / qMax(.001, prev.feather * size.width() / pr.w *
-                                                                   (1 - progress)),
-                                                1.);
-                        if (t >= 1)
+        auto region = clip.boundingRect().toAlignedRect().intersected(out.rect());
+        if (region.isEmpty())
+            break;
+        QImage layer(region.size(), QImage::Format_ARGB32_Premultiplied);
+        check(!layer.isNull(), "Insufficient memory for composition");
+        for (int k = -1; k < scene.overlays.size(); ++k) {
+            layer.fill(Qt::transparent);
+            {
+                QPainter p(&layer);
+                p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+                p.setViewport(-region.left(), -region.top(), size.width(), size.height());
+                p.setWindow(QRect(QPoint(), size));
+                p.setClipPath(clip);
+                p.setTransform(matrix);
+                drawAsset(p, k < 0 ? scene.file : scene.overlays[k], scene.fit);
+            }
+            for (int y = region.top(); y <= region.bottom(); ++y) {
+                auto src = reinterpret_cast<const QRgb *>(layer.constScanLine(y - region.top()));
+                auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
+                for (int x = region.left(); x <= region.right(); ++x) {
+                    QRgb pixel = src[x - region.left()];
+                    int alpha = qAlpha(pixel);
+                    if (alpha == 255)
+                        dst[x] = pixel;
+                    else if (k < 0 || alpha) {
+                        if (!alpha && !clip.contains(QPointF(x + .5, y + .5)))
                             continue;
-                        auto mix = [&](int l, int h) {
-                            double c = lut[l] * (1 - t) + lut[h] * t;
-                            return qRound(255 * (c <= .0031308 ? 12.92 * c
-                                                               : 1.055 * std::pow(c, 1 / 2.4) - .055));
-                        };
-                        b[x] = qRgb(mix(qRed(a[x]), qRed(b[x])), mix(qGreen(a[x]), qGreen(b[x])),
-                                    mix(qBlue(a[x]), qBlue(b[x])));
+                        dst[x] =
+                            mix(k < 0 ? qRgb(16, 20, 26) : dst[x], qUnpremultiply(pixel), alpha / 255.);
                     }
                 }
             }
-            QPainter p(&out);
-            p.setClipPath(clip);
-            p.drawImage(0, 0, temp);
         }
-        if ((i + 1 == steps.size() && r.mode != "Loop") || s.transition == "Dissolve" && depth > 0)
+        if (scene.exposure || scene.warmth) {
+            double gain = std::exp2(scene.exposure);
+            for (int y = region.top(); y <= region.bottom(); ++y) {
+                auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
+                for (int x = region.left(); x <= region.right(); ++x)
+                    if (clip.contains(QPointF(x + .5, y + .5))) {
+                        auto c = line[x];
+                        line[x] = qRgb(encoded(linear(qRed(c)) * gain * (1 + scene.warmth * .35)),
+                                       encoded(linear(qGreen(c)) * gain),
+                                       encoded(linear(qBlue(c)) * gain * (1 - scene.warmth * .35)));
+                    }
+            }
+        }
+        if ((i + 1 == steps.size() && r.mode != "Loop") || (depth && s.transition == "Dissolve"))
             break;
         matrix = placement(s, size) * matrix;
         if (matrix.mapRect(canvas).width() < 1)
@@ -305,6 +488,42 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         if (clip.isEmpty())
             break;
     }
+    if (!background.isNull()) {
+        auto &s = steps[start];
+        double softness = qMax(.001, s.feather * size.width() / pr.w * (1 - u));
+        auto area = apertureClip.boundingRect().toAlignedRect().intersected(out.rect());
+        auto polygon = apertureClip.toFillPolygon();
+        for (int y = area.top(); y <= area.bottom(); y++) {
+            auto a = reinterpret_cast<const QRgb *>(background.constScanLine(y));
+            auto b = reinterpret_cast<QRgb *>(out.scanLine(y));
+            for (int x = area.left(); x <= area.right(); x++) {
+                double t = u;
+                if (s.transition == "Feather") {
+                    QPointF pt(x + .5, y + .5);
+                    auto q = boundary.map(pt);
+                    double d = std::min({q.x(), q.y(), size.width() - q.x(), size.height() - q.y()}) /
+                               std::hypot(boundary.m11(), boundary.m12());
+                    if (!s.mask.empty()) {
+                        for (int j = 1; j < polygon.size(); j++) {
+                            auto v = polygon[j] - polygon[j - 1];
+                            double length2 = QPointF::dotProduct(v, v);
+                            if (!length2)
+                                continue;
+                            auto nearest =
+                                polygon[j - 1] +
+                                v * qBound(0., QPointF::dotProduct(pt - polygon[j - 1], v) / length2,
+                                           1.);
+                            d = qMin(d, QLineF(pt, nearest).length());
+                        }
+                    }
+                    t = d / softness;
+                }
+                b[x] = mix(a[x], b[x], t);
+            }
+        }
+    }
+    titles(out, pr, qMin(pr.count() - 1, int(frame)));
+    out.setColorSpace(QColorSpace::SRgb);
     return out;
 }
 } // namespace oz
