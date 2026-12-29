@@ -19,8 +19,8 @@
 #include <QSlider>
 #include <QSplitter>
 #include <QStatusBar>
+#include <QThreadPool>
 #include <QTreeWidget>
-#include <future>
 namespace oz {
 const QString filters = "Artwork (*.png *.jpg *.jpeg *.webp *.svg)";
 class Canvas : public QWidget {
@@ -145,7 +145,9 @@ class Editor : public QMainWindow {
     QTimer tick, autosave;
     QElapsedTimer elapsed;
     int base = 0;
-    std::future<QImage> rendering;
+    // Only one preview is outstanding. Destroy the pool before the renderer.
+    QThreadPool previewPool;
+    bool rendering = false;
     quint64 version = 0, requested = 0;
     QProcess worker;
     QTemporaryDir snapshot;
@@ -304,23 +306,7 @@ class Editor : public QMainWindow {
         request();
     }
     void preview() {
-        if (rendering.valid()) {
-            if (rendering.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
-                return;
-            try {
-                auto image = rendering.get();
-                if (requested == version || elapsed.isValid()) {
-                    canvas->image = image;
-                    canvas->update();
-                }
-            } catch (const std::exception &e) {
-                stop();
-                note(e.what());
-                canvas->image = {};
-                canvas->update();
-            }
-        }
-        if (!needsFrame || row() < 0)
+        if (rendering || !needsFrame || row() < 0)
             return;
         needsFrame = false;
         requested = version;
@@ -344,8 +330,29 @@ class Editor : public QMainWindow {
             int side = quality->currentIndex() ? 1280 : 960;
             size.scale(side, side, Qt::KeepAspectRatio);
         }
-        rendering = std::async(std::launch::async, [this, p, size, frame] {
-            return viewer.frame(p, Route(p), frame, size);
+        rendering = true;
+        previewPool.start([this, p, size, frame] {
+            QImage image;
+            QString error;
+            try {
+                image = viewer.frame(p, Route(p), frame, size);
+            } catch (const std::exception &e) {
+                error = QString::fromUtf8(e.what());
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, image, error] {
+                    rendering = false;
+                    if (requested != version && !elapsed.isValid())
+                        return;
+                    if (!error.isEmpty()) {
+                        stop();
+                        note(error);
+                    }
+                    canvas->image = image;
+                    canvas->update();
+                },
+                Qt::QueuedConnection);
         });
     }
     bool discard() {
@@ -538,6 +545,7 @@ class Editor : public QMainWindow {
     }
 
   public:
+    ~Editor() override { previewPool.waitForDone(); }
     bool smoke() {
         if (canvas->image.isNull() || steps().size() < 3)
             return false;

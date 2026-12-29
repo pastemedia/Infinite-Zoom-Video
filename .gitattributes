@@ -1,0 +1,4 @@
+# Demo content is hashed byte-for-byte. Preserve LF across Windows checkouts.
+examples/**/*.svg text eol=lf
+*.msi binary
+*.exe binary

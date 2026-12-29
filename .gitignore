@@ -3,3 +3,7 @@
 *.job/
 *.user
 *.o
+.ninja_log
+.ninja_deps
+.ninja_lock
+__pycache__/
