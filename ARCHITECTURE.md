@@ -1,0 +1,11 @@
+# Engine notes
+
+The application dispatches CLI commands before constructing any widgets. The editor launches that same executable as a headless render worker. It passes an immutable snapshot via a temporary project and receives JSON progress over stdout. A single pending preview future prevents an unbounded frame queue. Import, thumbnails and loop checking still run synchronously.
+
+The core uses Qt Core and Gui value types. Scene IDs reference shared artwork. Each named route owns its ordered list of step placements. The child is the next step, or the first step for the final portal in loop mode. This compact representation allows branching by duplicating routes. The versioned sample JSON in examples is authoritative for this implementation. It differs from the illustrative graph schema in the original brief.
+
+Frame n samples n/fps seconds. The compiled route uses normalized playback progress and cubic Hermite interpolation in log scale with shared join tangents. Holds bring the tangent to zero. Ping-pong reverses at half time. A local placement translates by the normalized top left in canvas pixels and scales uniformly. Qt uses row-vector composition, so placement * camera is the child transform. At full travel it becomes identity. The next step starts in its own coordinate system.
+
+The renderer intersects transformed apertures, selects mip levels and samples visible tiles. Sources larger than 2048 pixels on either axis generate temporary 512-pixel raw tiles with one-pixel gutters. Each renderer has a 128 MiB LRU plus vector data and transient allocations. Total resident memory can exceed this cap. A full initial raster decode is still required. Tile scratch is per renderer. Qt handles premultiplied artwork and rasterizes vectors. Aperture fades mix in linear light. Standard Qt layer composition and exposure are not a complete color-managed linear pipeline.
+
+Project saves use QSaveFile and a previous-good copy. Portable archives use a flat allowlist of content-hash filenames, a single JSON manifest and temporary extraction before publication. The loader rejects escaping paths, links, duplicates, overlarge entries and references outside the package. Editable projects intentionally support external files. Treat them as trusted input.

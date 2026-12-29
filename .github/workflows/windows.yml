@@ -1,0 +1,32 @@
+name: Windows native tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.2'
+          arch: win64_msvc2022_64
+      - name: Prepare dependencies
+        run: |
+          git clone https://github.com/microsoft/vcpkg "$env:RUNNER_TEMP/vcpkg"
+          git -C "$env:RUNNER_TEMP/vcpkg" checkout ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0
+          & "$env:RUNNER_TEMP/vcpkg/bootstrap-vcpkg.bat" -disableMetrics
+          "VCPKG_ROOT=$env:RUNNER_TEMP/vcpkg" >> $env:GITHUB_ENV
+      - run: cmake --preset windows
+      - run: cmake --build --preset windows
+      - run: ctest --preset windows
+      - name: Stage editor
+        run: |
+          cmake --install build/windows --prefix stage
+          Copy-Item build/windows/*.dll stage/
+          windeployqt --release --no-translations stage/omegazoom.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Windows-development-build-no-encoder
+          path: stage

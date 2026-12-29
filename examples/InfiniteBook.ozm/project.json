@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "id": "InfiniteBook",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "seconds": 10,
+  "mode": "Loop",
+  "active": "main",
+  "routes": {
+    "main": [
+      {
+        "scene": "0",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      },
+      {
+        "scene": "1",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      },
+      {
+        "scene": "2",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      }
+    ]
+  },
+  "scenes": [
+    {
+      "id": "0",
+      "uri": "01.svg",
+      "sha256": "289bf0058674b89bf62a469eb0643c70fe71e0778af1c7399b5ac9439e4cc752"
+    },
+    {
+      "id": "1",
+      "uri": "02.svg",
+      "sha256": "c5e43a40b1dff6f497b69d3aacd381e7cb847dea258ae548d671b05fa1467d4f"
+    },
+    {
+      "id": "2",
+      "uri": "03.svg",
+      "sha256": "01935cfcf345c2b75ffbd12e47e51a3705303b716d61967e1ddf7514ebd7ce57"
+    }
+  ]
+}

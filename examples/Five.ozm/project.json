@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "id": "Five",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "seconds": 10,
+  "mode": "Forward",
+  "active": "main",
+  "routes": {
+    "main": [
+      {
+        "scene": "0",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      },
+      {
+        "scene": "1",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      },
+      {
+        "scene": "2",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      },
+      {
+        "scene": "3",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      },
+      {
+        "scene": "4",
+        "x": 0.3,
+        "y": 0.3,
+        "scale": 0.4,
+        "transition": "Hard"
+      }
+    ]
+  },
+  "scenes": [
+    {
+      "id": "0",
+      "uri": "01.svg",
+      "sha256": "341a8d35aacc5835fb56f3e5c08d65b01768a7ae162caf56271c788805ba2116"
+    },
+    {
+      "id": "1",
+      "uri": "02.svg",
+      "sha256": "7fd2ef64a00268d7d9c2db318acb44b9e0b4fe4d4648b56957bd6c3896c0eec0"
+    },
+    {
+      "id": "2",
+      "uri": "03.svg",
+      "sha256": "3bf68631b8ddd50b5661f63c9535a5ee6b7c8f36947d31e654a00677b235ae55"
+    },
+    {
+      "id": "3",
+      "uri": "04.svg",
+      "sha256": "b7f4d3a12c5dde341bf4f8bf477b426d66514c39af72483b2ee1eb5184bfcdbc"
+    },
+    {
+      "id": "4",
+      "uri": "05.svg",
+      "sha256": "385a0303e45a037a1de7f5d63a3c5275d4ecd840fc2fc7f0ff11adcc55bba427"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {"name":"release","generator":"Ninja","binaryDir":"${sourceDir}/build/release","cacheVariables":{"CMAKE_BUILD_TYPE":"Release"}},
+    {"name":"windows","inherits":"release","binaryDir":"${sourceDir}/build/windows","cacheVariables":{"CMAKE_TOOLCHAIN_FILE":"$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake","VCPKG_TARGET_TRIPLET":"x64-windows"}}
+  ],
+  "buildPresets": [
+    {"name":"release","configurePreset":"release"},
+    {"name":"windows","configurePreset":"windows"}
+  ],
+  "testPresets":[
+    {"name":"release","configurePreset":"release","output":{"outputOnFailure":true}},
+    {"name":"windows","configurePreset":"windows","output":{"outputOnFailure":true}}
+  ]
+}

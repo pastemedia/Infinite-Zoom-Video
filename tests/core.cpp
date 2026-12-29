@@ -1,0 +1,103 @@
+#include "core/studio.h"
+using namespace oz;
+static void fails(std::function<void()> f) {
+    try {
+        f();
+    } catch (std::exception &) {
+        return;
+    }
+    throw std::runtime_error("Expected rejection");
+}
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    try {
+        QTemporaryDir d;
+        check(d.isValid(), "temp");
+        auto p = Project::read("examples/Journey.ozm");
+        check(p.count() == 900, "frame count");
+        QSize sz(1920, 1080);
+        for (auto s : p.steps()) {
+            s.x = .14;
+            s.y = .59;
+            s.rotation = 45;
+            auto product = placement(s, sz) * camera(s, sz, 1);
+            for (QPointF v : {QPointF(0, 0), QPointF(1920, 1080), QPointF(802, 335)})
+                check(QLineF(product.map(v), v).length() < .1, "rebase");
+        }
+        auto a = d.filePath("test.ozm");
+        p.save(a);
+        p.save(a);
+        check(Project::read(a).json() == p.json() && QFile::exists(a + "/project.json.bak"),
+              "round trip");
+        auto z = d.filePath("test.ozmp");
+        bundle(p, z);
+        unpack(z, d.filePath("copy"));
+        auto copy = Project::read(d.filePath("copy"));
+        check(digest(copy.scenes.first().file) == copy.scenes.first().hash, "package");
+        fails([&] { unpack(z, a); });
+        fails([&] {
+            auto q = p;
+            q.steps()[0].r = 0;
+            q.validate();
+        });
+        fails([&] {
+            auto q = p;
+            q.seconds = 0;
+            q.validate();
+        });
+        fails([&] {
+            auto q = p;
+            q.steps()[0].scene = "missing";
+            q.validate();
+        });
+        auto bad = d.filePath("bad.svg");
+        writeFile(bad, "<svg><image href='https://example.org'/></svg>");
+        fails([&] { importAsset(bad); });
+        auto deep = p;
+        auto step = deep.steps().first();
+        deep.steps().fill(step, 1001);
+        Route r(deep);
+        for (int i = 0; i < 1000; i++) {
+            auto pose = r.at((i + .5) * 900 / 1000);
+            check(pose.index == i && std::isfinite(pose.u), "deep route");
+        }
+        auto loop = Project::read("examples/InfiniteBook.ozm");
+        Route cycle(loop);
+        Renderer renderer;
+        auto frame = [&](double n) { return renderer.frame(loop, cycle, n, {320, 180}); };
+        check(frame(0) == frame(300) && frame(299) != frame(0), "closed cycle");
+        auto delta = [&](QImage a, QImage b) {
+            double sum = 0;
+            for (int i = 0; i < a.sizeInBytes(); i++)
+                sum += std::abs(a.bits()[i] - b.bits()[i]);
+            return sum / a.sizeInBytes();
+        };
+        double wrap = delta(frame(299), frame(0)), natural = delta(frame(0), frame(1));
+        check(wrap <= natural * 2 + .5, "loop seam");
+        QImage img(100, 80, QImage::Format_RGB32);
+        img.fill(Qt::red);
+        auto file = d.filePath("input.png");
+        check(img.save(file), "image write");
+        auto raster = importAsset(file);
+        p.scenes[raster.id] = raster;
+        p.steps()[0].scene = raster.id;
+        check(renderer.frame(p, Route(p), 0, {320, 180}).pixelColor(1, 1) == Qt::red, "raster");
+        QImage large(3072, 1728, QImage::Format_RGB32);
+        large.fill(QColor("#76b5d8"));
+        auto big = d.filePath("big.png");
+        check(large.save(big), "pyramid fixture");
+        auto t = importAsset(big);
+        p.scenes[t.id] = t;
+        p.routes[p.active] = {Step{t.id}};
+        auto scaled = renderer.frame(p, Route(p), 0, {1354, 762});
+        for (int y = 0; y < scaled.height(); y++)
+            for (int x = 0; x < scaled.width(); x++)
+                check(scaled.pixel(x, y) == large.pixel(0, 0), "tile seam");
+        QTextStream(stdout)
+            << "PASS  rebase, recovery, bundle, validation, 1000 steps, raster, SVG, loop " << wrap
+            << " vs " << natural << Qt::endl;
+    } catch (std::exception &e) {
+        qCritical() << e.what();
+        return 1;
+    }
+}
