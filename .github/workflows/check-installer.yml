@@ -12,12 +12,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test native install, UI, export, repair and removal
-        run: ./test-installer.ps1 -Installer (Get-Item *.msi).FullName
+        run: ./test-installer.ps1 -Installer (Get-Item OmegaZoom-1.0.0-Windows-x64.msi).FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: installer-test-evidence
           path: |
             install.log
+            upgrade.log
             editor.png
             test.webm
