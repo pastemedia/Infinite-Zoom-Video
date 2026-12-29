@@ -4,9 +4,10 @@ $ErrorActionPreference = "Stop"
 $msi = (Resolve-Path $Installer).Path
 $expected = ((Get-Content "$msi.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $msi).Hash -ne $expected) { throw 'MSI checksum failed' }
-$install = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
+$root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
+$install = Join-Path $root '1.0.1'
 $exe = Join-Path $install 'omegazoom.exe'
-if (Test-Path $install) { throw 'Test requires a fresh user profile' }
+if (Test-Path $root) { throw 'Test requires a fresh user profile' }
 $testDir = Join-Path $env:TEMP ('Omega-' + [Guid]::NewGuid())
 New-Item -ItemType Directory -Path $testDir | Out-Null
 function Invoke-Checked([string]$File, [string]$Arguments) {
@@ -60,24 +61,28 @@ if ((Test-Path $exe) -or (Test-Path $shortcut) -or !(Test-Path "$testDir\reopene
 }
 Write-Host 'PASS: install, file hashes, shortcut, GUI, package, export, repair, uninstall and user data'
 
-$previous = Join-Path (Split-Path $msi) 'OmegaZoom-0.2.0-Windows-x64.msi'
-if (Test-Path $previous) {
-    $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
-    if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
-    Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
-    Invoke-Checked $exe "validate --project `"$demo`""
-    Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade.log`""
-    try {
-        $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
-        if ($ver -ne '1.0.0') { throw "Unexpected upgraded version $ver" }
-        foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
-            $hash, $file = $line -split '  ',2
-            if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
+foreach ($old in '0.2.0','1.0.0') {
+    $previous = Join-Path (Split-Path $msi) "OmegaZoom-$old-Windows-x64.msi"
+    if (Test-Path $previous) {
+        $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
+        if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
+        Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
+        $oldExe = Join-Path $root 'omegazoom.exe'
+        Invoke-Checked $oldExe "validate --project `"$root\examples\Five.ozm`""
+        Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade-$old.log`""
+        try {
+            if (Test-Path $oldExe) { throw "Old version still present" }
+            $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
+            if ($ver -ne '1.0.1') { throw "Unexpected upgraded version $ver" }
+            foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
+                $hash, $file = $line -split '  ',2
+                if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
+            }
+            Invoke-Checked $exe 'validate --project reopened.ozm'
+        } finally {
+            Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
         }
-        Invoke-Checked $exe 'validate --project reopened.ozm'
-    } finally {
-        Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
+        if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
+        Write-Host "PASS: $old to 1.0.1 upgrade and project preservation"
     }
-    if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
-    Write-Host 'PASS: 0.2.0 to 1.0.0 upgrade and project preservation'
 }
