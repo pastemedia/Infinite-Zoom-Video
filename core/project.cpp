@@ -97,8 +97,12 @@ Obj Project::json(QString root) const {
     for (const auto &v : clips)
         for (const auto &k : v.motion)
             curves |= k.curve != "Smooth";
-    bool layered = keyed || clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
-    Obj result{{"schemaVersion", curves                      ? 10
+    bool styled = std::any_of(clips.cbegin(), clips.cend(),
+                              [](const auto &v) { return v.style != VideoStyle{}; });
+    bool layered =
+        styled || keyed || clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
+    Obj result{{"schemaVersion", styled                      ? 11
+                                 : curves                    ? 10
                                  : keyed                     ? 9
                                  : layered                   ? 8
                                  : shutter || !clips.empty() ? 7
@@ -142,6 +146,13 @@ Obj Project::json(QString root) const {
                 }
                 clip["motion"] = keys;
             }
+            const auto &a = video.style;
+            if (a != VideoStyle{})
+                clip["appearance"] = Obj{
+                    {"rotation", a.rotation}, {"left", a.left},         {"top", a.top},
+                    {"right", a.right},       {"bottom", a.bottom},     {"mask", a.mask},
+                    {"blend", a.blend},       {"exposure", a.exposure}, {"warmth", a.warmth},
+                    {"gamma", a.gamma},       {"contrast", a.contrast}, {"saturation", a.saturation}};
             layers.append(clip);
         } else
             result["video"] = clip;
@@ -158,6 +169,7 @@ void Project::validate() const {
           "Invalid canvas or timing");
     check(clips.size() <= VideoLayer::limit, "Use up to four video layers");
     for (const auto &video : clips) {
+        video.style.validate();
         int prior = 0;
         for (const auto &k : video.motion) {
             check(VideoKey::curves().contains(k.curve) && k.percent > prior && k.percent <= 100 &&
@@ -256,7 +268,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 10, "Unsupported project format");
+    check(schema >= 1 && schema <= 11, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -291,6 +303,31 @@ Project Project::parse(const Obj &o, QDir d) {
                                       v["scale"].toDouble(-1), v["opacity"].toDouble(-1),
                                       layered ? v["effect"].toString() : QString("Cut"),
                                       layered ? v["transitionFrames"].toInt(-1) : 0});
+            if (v.contains("appearance")) {
+                check(schema >= 11 && v["appearance"].isObject(),
+                      "Video appearance requires schema 11");
+                auto a = v["appearance"].toObject();
+                auto num = [&](QString field, double fallback) {
+                    check(!a.contains(field) || a[field].isDouble(),
+                          "Invalid appearance value for " + field);
+                    return a[field].toDouble(fallback);
+                };
+                auto &style = p.clips.last().style;
+                style.rotation = num("rotation", 0);
+                style.left = num("left", 0);
+                style.right = num("right", 0);
+                style.top = num("top", 0);
+                style.bottom = num("bottom", 0);
+                style.exposure = num("exposure", 0);
+                style.warmth = num("warmth", 0);
+                style.contrast = num("contrast", 1);
+                style.saturation = num("saturation", 1);
+                style.gamma = num("gamma", 1);
+                if (a.contains("blend"))
+                    style.blend = a["blend"].toString();
+                if (a.contains("mask"))
+                    style.mask = a["mask"].toString();
+            }
             if (v.contains("motion")) {
                 auto keys = v["motion"].toArray();
                 check(schema >= 9 && !keys.empty() && keys.size() <= 100, "Invalid video motion track");

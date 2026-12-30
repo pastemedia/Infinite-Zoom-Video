@@ -64,6 +64,7 @@ class Canvas : public QWidget {
     QImage image;
     int layer = -1;
     QSize media;
+    VideoStyle appearance;
     VideoKey pose{}, startPose{};
     QPointF press;
     bool dragging = false, scaling = false;
@@ -71,7 +72,7 @@ class Canvas : public QWidget {
     QRectF videoBox() const {
         QRectF a = area();
         QSizeF s = QSizeF(media).scaled(a.size(), Qt::KeepAspectRatio) * pose.scale;
-        QRectF r(QPointF(), s);
+        QRectF r(QPointF(), appearance.crop(s).size());
         r.moveCenter(a.topLeft() + QPointF(a.width() * pose.x, a.height() * pose.y));
         return r;
     }
@@ -231,9 +232,16 @@ class Canvas : public QWidget {
             auto b = videoBox();
             p.save();
             p.setPen(QPen(QColor("#6fffd2"), 2));
-            p.drawRect(b);
+            auto transform = appearance.transform(b.center());
+            p.drawPath(transform.map(appearance.shape(b)));
+            if (appearance.mask != "None") {
+                p.setPen(QPen(QColor("#6fffd2"), 1, Qt::DashLine));
+                p.drawPolygon(transform.map(QPolygonF(b)));
+                p.setPen(QColor("#6fffd2"));
+            }
             for (auto c : {b.topLeft(), b.topRight(), b.bottomLeft(), b.bottomRight()})
-                p.fillRect(QRectF(c.x() - 5, c.y() - 5, 10, 10), QColor("#6fffd2"));
+                p.fillRect(QRectF(transform.map(c) - QPointF(5, 5), QSizeF(10, 10)), QColor("#6fffd2"));
+            b = transform.mapRect(b);
             auto label = QString("V%1   ·   %2%   ·   Fit %3%")
                              .arg(layer + 1)
                              .arg(pose.percent)
@@ -282,8 +290,8 @@ class Canvas : public QWidget {
             press = e->position();
             scaling = false;
             for (auto c : {b.topLeft(), b.topRight(), b.bottomLeft(), b.bottomRight()})
-                scaling |= QLineF(c, press).length() <= 10;
-            if (!scaling && !b.contains(press)) {
+                scaling |= QLineF(appearance.transform(b.center()).map(c), press).length() <= 10;
+            if (!scaling && !b.contains(appearance.transform(b.center()).inverted().map(press))) {
                 deselect();
                 return;
             }
@@ -1001,6 +1009,7 @@ class Editor : public QMainWindow {
         if (j < 0)
             pose.percent = v.motion.empty() ? 0 : qRound(100. * (frame - v.first) / qMax(1, span));
         canvas->media = size;
+        canvas->appearance = v.style;
         canvas->pose = pose;
         canvas->layer = i;
         canvas->setFocus();
@@ -2270,8 +2279,9 @@ class Editor : public QMainWindow {
             gesture(center, center + QPointF(12, 0));
             if (project.clips[i].motion.first().x <= clip.motion.first().x)
                 return false;
-            auto corner = canvas->videoBox().bottomRight();
-            gesture(corner, corner + QPointF(10, 10));
+            auto box = canvas->videoBox();
+            auto corner = clip.style.transform(box.center()).map(box.bottomRight());
+            gesture(corner, corner + (corner - box.center()) * .1);
             if (project.clips[i].motion.first().scale <= clip.motion.first().scale)
                 return false;
             history(true);

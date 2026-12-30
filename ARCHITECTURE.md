@@ -101,3 +101,20 @@ One sequential decoder per active layer uses the largest fit requested by its ba
 Schema 10 adds the optional curve string on a video motion key. A missing field means Smooth (cubic smoothstep), preserving schema 9 playback. Linear, Ease in (quadratic), Ease out (inverse quadratic) and Hold (step on arrival) apply to the incoming segment across center, fit and opacity. Only non-default curves require schema 10. Canvas placement updates the base or an exact percentage key and preserves existing curve and opacity. Dragging a key clamps it between its neighbours.
 
 The assets thread decodes the first trimmed frame into a 128 × 72 bounding box. The editor caches up to 24 source thumbnails by path, digest, trim and file metadata. Thumbnail failures leave the filename visible.
+
+## Video appearance in 2.5
+
+Non-default video appearance selects schema 11. The optional appearance object on each clip accepts the following fields. Omitted values use the defaults. Older schemas reject the object.
+
+| Field | Range or choices | Default |
+|---|---|---|
+| rotation | −180 to 180 degrees clockwise | 0 |
+| left, right, top, bottom | nonnegative source fractions, at most 0.95 combined per axis | 0 |
+| mask | None, Ellipse, Rounded, Diamond | None |
+| blend | Normal, Multiply, Screen, Overlay, Darken, Lighten, Difference | Normal |
+| exposure | −4 to 4 stops | 0 |
+| warmth | −1 to 1 | 0 |
+| gamma | 0.25 to 4 | 1 |
+| contrast, saturation | 0 to 3 | 1 |
+
+Scene and video grading share a lookup table implementation. The decoded layer is graded on a detached image when necessary. The crop retains pixel scale and is centered on the animated pose. Rotation is about that center. Wipe and mask paths intersect in the rotated coordinate system. Slide travel accounts for the rotated bounds. Blend and opacity apply before captions. The canvas displays the cropped, rotated placement before transitions.

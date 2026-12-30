@@ -45,6 +45,54 @@ struct VideoKey {
     double x, y, scale, opacity;
     QString curve = "Smooth";
 };
+struct VideoStyle {
+    double rotation = 0, left = 0, top = 0, right = 0, bottom = 0;
+    double exposure = 0, warmth = 0, gamma = 1, contrast = 1, saturation = 1;
+    QString mask = "None", blend = "Normal";
+    bool operator==(const VideoStyle &) const = default;
+    static QStringList masks() { return {"None", "Ellipse", "Rounded", "Diamond"}; }
+    static QStringList blends() {
+        return {"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Difference"};
+    }
+    void validate() const {
+        check(rotation >= -180 && rotation <= 180 && left >= 0 && right >= 0 && top >= 0 &&
+                  bottom >= 0 && left + right <= .9500000001 && top + bottom <= .9500000001,
+              "Crop must retain at least 5% on each axis. Rotation must be within 180 degrees.");
+        check(masks().contains(mask) && blends().contains(blend), "Unknown video mask or blend mode");
+        check(exposure >= -4 && exposure <= 4 && warmth >= -1 && warmth <= 1 && gamma >= .25 &&
+                  gamma <= 4 && contrast >= 0 && contrast <= 3 && saturation >= 0 && saturation <= 3,
+              "Invalid video color settings");
+    }
+    QRectF crop(QSizeF s) const {
+        return {left * s.width(), top * s.height(), (1 - left - right) * s.width(),
+                (1 - top - bottom) * s.height()};
+    }
+    QTransform transform(QPointF center) const {
+        QTransform m;
+        m.translate(center.x(), center.y());
+        m.rotate(rotation);
+        m.translate(-center.x(), -center.y());
+        return m;
+    }
+    QPainterPath shape(QRectF box) const {
+        QPainterPath path;
+        if (mask == "Ellipse")
+            path.addEllipse(box);
+        else if (mask == "Rounded") {
+            double r = .18 * qMin(box.width(), box.height());
+            path.addRoundedRect(box, r, r);
+        } else if (mask == "Diamond") {
+            auto c = box.center();
+            path.moveTo(c.x(), box.top());
+            path.lineTo(box.right(), c.y());
+            path.lineTo(c.x(), box.bottom());
+            path.lineTo(box.left(), c.y());
+            path.closeSubpath();
+        } else
+            path.addRect(box);
+        return path;
+    }
+};
 struct VideoLayer {
     QString file, hash;
     int first = 0, last = 1;
@@ -52,6 +100,7 @@ struct VideoLayer {
     QString effect = "Cut";
     int transitionFrames = 0;
     QList<VideoKey> motion{};
+    VideoStyle style{};
     VideoKey at(double frame) const {
         VideoKey a{0, x, y, scale, opacity};
         double t = (frame - first) * 100 / qMax(1, last - first - 1);

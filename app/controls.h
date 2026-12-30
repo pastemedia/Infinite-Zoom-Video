@@ -377,6 +377,97 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
     };
     return grid.exec() == QDialog::Accepted;
 }
+inline void appearanceDialog(QWidget *parent, VideoStyle &style,
+                             const std::function<QImage(VideoStyle)> &preview) {
+    QDialog d(parent);
+    d.setWindowTitle("Video appearance");
+    auto layout = new QVBoxLayout(&d);
+    auto columns = new QHBoxLayout;
+    layout->addLayout(columns);
+    auto form = new QFormLayout;
+    columns->addLayout(form);
+    auto view = new QLabel("Preview the middle frame of this clip");
+    view->setAlignment(Qt::AlignCenter);
+    view->setFixedSize(440, 320);
+    view->setStyleSheet("background:#10151b;color:#a3bbcd;");
+    columns->addWidget(view);
+    auto rotation = number(style.rotation, -180, 180);
+    auto left = number(style.left * 100, 0, 95), right = number(style.right * 100, 0, 95);
+    auto top = number(style.top * 100, 0, 95), bottom = number(style.bottom * 100, 0, 95);
+    auto mask = new QComboBox;
+    mask->addItems(VideoStyle::masks());
+    mask->setCurrentText(style.mask);
+    auto blend = new QComboBox;
+    blend->addItems(VideoStyle::blends());
+    blend->setCurrentText(style.blend);
+    auto exposure = number(style.exposure, -4, 4), warmth = number(style.warmth, -1, 1);
+    auto contrast = number(style.contrast, 0, 3), saturation = number(style.saturation, 0, 3),
+         gamma = number(style.gamma, .25, 4);
+    form->addRow("Rotation (°)", rotation);
+    form->addRow("Crop left (%)", left);
+    form->addRow("Crop right (%)", right);
+    form->addRow("Crop top (%)", top);
+    form->addRow("Crop bottom (%)", bottom);
+    form->addRow("Mask", mask);
+    form->addRow("Blend", blend);
+    form->addRow("Exposure (EV)", exposure);
+    form->addRow("Warmth", warmth);
+    form->addRow("Contrast", contrast);
+    form->addRow("Saturation", saturation);
+    form->addRow("Gamma", gamma);
+    auto msg = new QLabel;
+    msg->setWordWrap(true);
+    layout->addWidget(msg);
+    auto bar =
+        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Reset);
+    auto update = bar->addButton("Preview midpoint", QDialogButtonBox::ActionRole);
+    layout->addWidget(bar);
+    auto read = [&] {
+        VideoStyle a;
+        a.rotation = rotation->value();
+        a.left = left->value() / 100;
+        a.right = right->value() / 100;
+        a.top = top->value() / 100;
+        a.bottom = bottom->value() / 100;
+        a.mask = mask->currentText();
+        a.blend = blend->currentText();
+        a.exposure = exposure->value();
+        a.warmth = warmth->value();
+        a.contrast = contrast->value();
+        a.saturation = saturation->value();
+        a.gamma = gamma->value();
+        a.validate();
+        return a;
+    };
+    QObject::connect(update, &QPushButton::clicked, &d, [&] {
+        try {
+            view->setPixmap(QPixmap::fromImage(preview(read())));
+            msg->clear();
+        } catch (const std::exception &e) {
+            msg->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    QObject::connect(bar->button(QDialogButtonBox::Reset), &QPushButton::clicked, &d, [&] {
+        for (auto b : {rotation, left, right, top, bottom, exposure, warmth})
+            b->setValue(0);
+        for (auto b : {contrast, saturation, gamma})
+            b->setValue(1);
+        mask->setCurrentIndex(0);
+        blend->setCurrentIndex(0);
+        view->setText("Preview the middle frame of this clip");
+        msg->clear();
+    });
+    QObject::connect(bar, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QObject::connect(bar, &QDialogButtonBox::accepted, &d, [&] {
+        try {
+            style = read();
+            d.accept();
+        } catch (const std::exception &e) {
+            msg->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    d.exec();
+}
 inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
     QDialog dialog(parent);
     dialog.setWindowTitle("Video layer");
@@ -414,6 +505,8 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
     form->addRow("Center Y (%)", y);
     form->addRow("Fit inside canvas (%)", scale);
     form->addRow("Opacity (%)", opacity);
+    auto appearance = new QPushButton("Appearance…");
+    form->addRow("Transform and color", appearance);
     auto motion = new QPushButton;
     auto labelMotion = [&] { motion->setText(QString("Edit motion · %1 keys").arg(v.motion.size())); };
     labelMotion();
@@ -532,28 +625,40 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
     form->addRow(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    auto buildDraft = [&](const VideoStyle &style) {
+        check(!v.file.isEmpty(), "Choose a clip first.");
+        auto meta = probeVideo(v.file);
+        v.first = start->value();
+        v.last = v.first + length->value();
+        v.trim = trim->value();
+        check(v.last <= p.count(), "The video layer extends beyond the timeline.");
+        check(v.trim + (length->value() - 1) / double(p.fps) < meta.duration,
+              "Reduce duration or source trim.");
+        v.x = x->value() / 100;
+        v.y = y->value() / 100;
+        v.scale = scale->value() / 100;
+        v.opacity = opacity->value() / 100;
+        v.hash = digest(v.file);
+        v.effect = effect->currentText();
+        v.transitionFrames = effect->currentIndex() ? duration->value() : 0;
+        auto edited = p;
+        if (!adding)
+            edited.clips.removeAt(index);
+        edited.clips.insert(order->value() - 1, v);
+        edited.clips[order->value() - 1].style = style;
+        edited.validate();
+        return edited;
+    };
+    QObject::connect(appearance, &QPushButton::clicked, &dialog, [&] {
+        appearanceDialog(&dialog, v.style, [&](VideoStyle a) {
+            auto draft = buildDraft(a);
+            auto size = QSize(draft.w, draft.h).scaled(440, 320, Qt::KeepAspectRatio);
+            return ImagePipe::frame(draft, (v.first + v.last - 1) / 2, size, true);
+        });
+    });
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         try {
-            check(!v.file.isEmpty(), "Choose a clip first.");
-            auto meta = probeVideo(v.file);
-            v.first = start->value();
-            v.last = v.first + length->value();
-            v.trim = trim->value();
-            check(v.last <= p.count(), "The video layer extends beyond the timeline.");
-            check(v.trim + (length->value() - 1) / double(p.fps) < meta.duration,
-                  "Reduce duration or source trim.");
-            v.x = x->value() / 100;
-            v.y = y->value() / 100;
-            v.scale = scale->value() / 100;
-            v.opacity = opacity->value() / 100;
-            v.hash = digest(v.file);
-            v.effect = effect->currentText();
-            v.transitionFrames = effect->currentIndex() ? duration->value() : 0;
-            auto edited = p;
-            if (!adding)
-                edited.clips.removeAt(index);
-            edited.clips.insert(order->value() - 1, v);
-            edited.validate();
+            auto edited = buildDraft(v.style);
             p = edited;
             frame = v.first;
             dialog.accept();

@@ -116,6 +116,33 @@ with tempfile.TemporaryDirectory() as temp:
     run('unpack', '--project', root / 'curve.ozmp', '--out', root / 'curve.ozm')
     reopened = json.loads(run('inspect', '--project', root / 'curve.ozm'))
     assert reopened['schemaVersion'] == 10 and reopened['clips'][1]['motion'][0]['curve'] == 'Hold'
+    def styled(**appearance):
+        return dict(clips[1], appearance=appearance)
+
+    save([styled(rotation=15)])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 11
+    for bad in [dict(rotation=181), dict(left=.6, right=.4), dict(top=-.1), dict(mask='Bad'),
+                dict(blend='Bad'), dict(saturation=4), dict(gamma=0), dict(warmth='0')]:
+        save([styled(**bad)])
+        run('validate', '--project', folder, code=2)
+    variants = [dict(mask=m) for m in ('Diamond', 'Ellipse', 'Rounded')]
+    variants += [dict(rotation=40), dict(left=.4), dict(saturation=0), dict(blend='Screen'),
+                 dict(blend='Multiply')]
+    unique = {blue[10]}
+    for i, style in enumerate(variants):
+        save([clips[0], styled(**style)])
+        unique.add(sequence('style' + str(i))[10])
+    assert len(unique) == len(variants) + 1
+    style = dict(rotation=-22, mask='Rounded', blend='Overlay', top=.12, left=.05, right=.07,
+                 bottom=.02, exposure=.3, warmth=-.1, saturation=1.25, gamma=.9, contrast=1.1)
+    save([clips[0], dict(with_curve('Linear'), appearance=style)])
+    run(folder, '--layers-test', '-platform', 'offscreen')
+    run('package', '--project', folder, '--out', root / 'looks.ozmp')
+    run('unpack', '--project', root / 'looks.ozmp', '--out', root / 'looks.ozm')
+    reopened = json.loads(run('inspect', '--project', root / 'looks.ozm'))
+    assert reopened['schemaVersion'] == 11 and reopened['clips'][1]['appearance'] == style
+    print('PASS: rotation, crop, masks, blending, color, rotated handles and package')
     print('PASS: easing, posters, key dragging, canvas move and resize, undo')
     print('PASS: video keyframes, timeline zoom and transition handles')
     print('PASS: order, four transitions, four layers, deduplication, file drop, trim, move, undo and gallery')

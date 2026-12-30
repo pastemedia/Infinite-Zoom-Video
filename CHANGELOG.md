@@ -1,3 +1,9 @@
+# 2.5.0 • Video appearance
+
+- Crop and rotate individual clips, apply a shape mask and select a blend mode.
+- Adjust exposure, warmth, contrast, saturation and gamma. Preview the midpoint before saving.
+- Select and resize rotated layers with matching canvas guides. Keep older project formats when appearance stays at its defaults.
+
 # 2.4.0 • Direct video editing
 
 - Select a strip or diamond to move or resize its pose on the canvas.

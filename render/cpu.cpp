@@ -547,6 +547,76 @@ void paintCaptions(QPainter &painter, QSize img, const QList<Caption> &captions,
         painter.restore();
     }
 }
+template <typename Settings>
+static void gradeImage(QImage &out, const Settings &scene, QRect region,
+                       std::array<double, 3> stops = {}, const QPainterPath *clip = nullptr) {
+    if (scene.exposure || scene.warmth || scene.gamma != 1 || scene.saturation != 1 ||
+        scene.contrast != 1 || stops != std::array<double, 3>{}) {
+        const double red = std::exp2(scene.exposure + stops[0]) * (1 + scene.warmth * .35);
+        const double green = std::exp2(scene.exposure + stops[1]);
+        const double blue = std::exp2(scene.exposure + stops[2]) * (1 - scene.warmth * .35);
+        // Tabulate exposure in linear light and tone controls in display space.
+        auto table = [&](double gain) {
+            std::array<int, 256> lut;
+            for (int v = 0; v < 256; ++v) {
+                double x = encoded(linear(v) * gain) / 255.;
+                x = qBound(0., (x - .5) * scene.contrast + .5, 1.);
+                lut[v] = qRound(255 * std::pow(x, 1. / scene.gamma));
+            }
+            return lut;
+        };
+        auto reds = table(red), greens = table(green), blues = table(blue);
+        for (int y = region.top(); y <= region.bottom(); ++y) {
+            auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
+            for (int x = region.left(); x <= region.right(); ++x) {
+                if (clip && !clip->contains(QPointF(x + .5, y + .5)))
+                    continue;
+                QRgb c = line[x];
+                int rv = reds[qRed(c)], gv = greens[qGreen(c)], bv = blues[qBlue(c)];
+                if (scene.saturation != 1) {
+                    double luma = .2126 * rv + .7152 * gv + .0722 * bv;
+                    auto adjust = [&](int channel) {
+                        return qBound(0, qRound(luma + (channel - luma) * scene.saturation), 255);
+                    };
+                    rv = adjust(rv);
+                    gv = adjust(gv);
+                    bv = adjust(bv);
+                }
+                line[x] = qRgb(rv, gv, bv);
+            }
+        }
+    }
+}
+
+static void compositeVideo(QPainter &p, const VideoStyle &style, QImage layer, QRectF box, double enter,
+                           double leave, const QString &effect, QSize size) {
+    gradeImage(layer, style, layer.rect());
+    auto src = style.crop(layer.size());
+    auto c = box.center();
+    box.setSize(style.crop(box.size()).size());
+    box.moveCenter(c);
+    if (effect == "Slide") {
+        auto bounds = style.transform(c).mapRect(box);
+        box.translate(-(1 - enter) * bounds.right() + (1 - leave) * (size.width() - bounds.left()), 0);
+    }
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::SmoothPixmapTransform);
+    p.setTransform(style.transform(box.center()), true);
+    if (effect == "Wipe")
+        p.setClipRect(QRectF(box.left() + box.width() * (1 - leave), box.top(),
+                             box.width() * enter * leave, box.height()));
+    if (style.mask != "None")
+        p.setClipPath(style.shape(box), Qt::IntersectClip);
+    static const QMap<QString, QPainter::CompositionMode> modes{
+        {"Multiply", QPainter::CompositionMode_Multiply},
+        {"Screen", QPainter::CompositionMode_Screen},
+        {"Overlay", QPainter::CompositionMode_Overlay},
+        {"Darken", QPainter::CompositionMode_Darken},
+        {"Lighten", QPainter::CompositionMode_Lighten},
+        {"Difference", QPainter::CompositionMode_Difference}};
+    p.setCompositionMode(modes.value(style.blend, QPainter::CompositionMode_SourceOver));
+    p.drawImage(box, layer, src);
+}
 QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize size) {
     auto [start, u] = r.at(frame);
     auto &steps = r.steps;
@@ -618,42 +688,7 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                 for (auto &v : stops)
                     v *= 1 - u * u * (3 - 2 * u);
         }
-        if (scene.exposure || scene.warmth || scene.gamma != 1 || scene.saturation != 1 ||
-            scene.contrast != 1 || stops != std::array<double, 3>{}) {
-            const double red = std::exp2(scene.exposure + stops[0]) * (1 + scene.warmth * .35);
-            const double green = std::exp2(scene.exposure + stops[1]);
-            const double blue = std::exp2(scene.exposure + stops[2]) * (1 - scene.warmth * .35);
-            // Tabulate exposure in linear light and tone controls in display space.
-            auto table = [&](double gain) {
-                std::array<int, 256> lut;
-                for (int v = 0; v < 256; ++v) {
-                    double x = encoded(linear(v) * gain) / 255.;
-                    x = qBound(0., (x - .5) * scene.contrast + .5, 1.);
-                    lut[v] = qRound(255 * std::pow(x, 1. / scene.gamma));
-                }
-                return lut;
-            };
-            auto reds = table(red), greens = table(green), blues = table(blue);
-            for (int y = region.top(); y <= region.bottom(); ++y) {
-                auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
-                for (int x = region.left(); x <= region.right(); ++x) {
-                    if (depth && !clip.contains(QPointF(x + .5, y + .5)))
-                        continue;
-                    QRgb c = line[x];
-                    int rv = reds[qRed(c)], gv = greens[qGreen(c)], bv = blues[qBlue(c)];
-                    if (scene.saturation != 1) {
-                        double luma = .2126 * rv + .7152 * gv + .0722 * bv;
-                        auto adjust = [&](int channel) {
-                            return qBound(0, qRound(luma + (channel - luma) * scene.saturation), 255);
-                        };
-                        rv = adjust(rv);
-                        gv = adjust(gv);
-                        bv = adjust(bv);
-                    }
-                    line[x] = qRgb(rv, gv, bv);
-                }
-            }
-        }
+        gradeImage(out, scene, region, stops, depth ? &clip : nullptr);
         if ((i + 1 == steps.size() && r.mode != "Loop") || (depth && s.transition == "Dissolve"))
             break;
         matrix = placement(s, size) * matrix;
@@ -761,6 +796,15 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         box.moveCenter({size.width() * pose.x, size.height() * pose.y});
         QPainter painter(&out);
         painter.setOpacity(pose.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
+        if (v.style != VideoStyle{}) {
+            if (v.effect == "Zoom") {
+                auto c = box.center();
+                box.setSize(box.size() * (.65 + .35 * amount));
+                box.moveCenter(c);
+            }
+            compositeVideo(painter, v.style, layer, box, enter, leave, v.effect, size);
+            continue;
+        }
         if (v.effect == "Wipe")
             painter.setClipRect(QRectF(box.left() + box.width() * (1 - leave), box.top(),
                                        box.width() * amount, box.height()));
