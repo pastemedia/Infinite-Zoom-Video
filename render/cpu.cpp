@@ -547,7 +547,7 @@ void paintCaptions(QPainter &painter, QSize img, const QList<Caption> &captions,
         painter.restore();
     }
 }
-QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize size) {
+QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize size) {
     auto [start, u] = r.at(frame);
     auto &steps = r.steps;
     QImage out(size, QImage::Format_RGB32);
@@ -713,6 +713,38 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
                 b[x] = mix(a[x], b[x], t);
             }
         }
+    }
+    return out;
+}
+QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize size) {
+    // Center a four-sample shutter on the output time. Only moving artwork is exposed.
+    QImage out;
+    int samples = pr.shutter ? 4 : 1;
+    for (int i = 0; i < samples; ++i) {
+        double time = frame + ((i + .5) / samples - .5) * pr.shutter / 360.;
+        if (time < 0 && pr.mode == "Loop")
+            time += pr.count();
+        auto sample = artwork(pr, r, qMax(0., time), size);
+        if (!i) {
+            out = sample;
+            continue;
+        }
+        for (int y = 0; y < size.height(); ++y) {
+            auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
+            auto src = reinterpret_cast<const QRgb *>(sample.constScanLine(y));
+            for (int x = 0; x < size.width(); ++x)
+                if (dst[x] != src[x])
+                    dst[x] = mix(dst[x], src[x], 1. / (i + 1));
+        }
+    }
+    const auto &v = pr.video;
+    if (!v.file.isEmpty() && frame >= v.first && frame < v.last && v.opacity > 0) {
+        auto layer = video.read(v, pr.fps, int(frame) - v.first, size);
+        QPainter painter(&out);
+        painter.setOpacity(v.opacity);
+        painter.drawImage(QPoint(qRound(size.width() * v.x - layer.width() * .5),
+                                 qRound(size.height() * v.y - layer.height() * .5)),
+                          layer);
     }
     if (!pr.captions.empty()) {
         QPainter painter(&out);

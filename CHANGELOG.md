@@ -1,3 +1,10 @@
+# 2.1.0 • Video, motion blur and export rendering
+
+- Add a timed MP4 or WebM overlay with trim, size, position and opacity. Support portable packages.
+- Add four-sample camera blur with three shutter angles.
+- Offer OpenGL scene rendering for individual and batch exports, with initial CPU fallback.
+- Add three workspace layouts, a timeline ruler and a video lane.
+
 # 2.0.0 • Timeline, masks and two-track audio
 
 - Drag and trim caption bars with optional playhead and scene snapping.

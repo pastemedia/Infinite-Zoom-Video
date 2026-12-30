@@ -32,6 +32,8 @@ class FrameCache {
             result.sources.append(Source{path, file.isFile() ? file.size() : -1,
                                          file.lastModified().toMSecsSinceEpoch()});
         };
+        if (!project.video.file.isEmpty() && frame >= project.video.first && frame < project.video.last)
+            remember(project.video.file);
         Route route(project);
         int start = route.at(frame).index;
         for (int depth = 0; depth < 16; depth++) {

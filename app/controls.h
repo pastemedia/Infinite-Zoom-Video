@@ -12,6 +12,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <optional>
@@ -375,6 +376,86 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
         p.validate();
     };
     return grid.exec() == QDialog::Accepted;
+}
+inline bool videoDialog(QWidget *parent, Project &p, int frame) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle("Video layer");
+    dialog.setMinimumWidth(410);
+    auto form = new QFormLayout(&dialog);
+    auto tip = new QLabel("Place a silent clip above the artwork and below captions. Choose an upright "
+                          "H.264 MP4 or VP9 WebM up to 128 MiB. Use the WAV tracks for sound.");
+    tip->setWordWrap(true);
+    form->addRow(tip);
+    auto v = p.video;
+    auto name = new QLabel(QFileInfo(v.file).fileName());
+    auto choose = new QPushButton("Choose video…");
+    auto remove = new QPushButton("Remove layer");
+    form->addRow(choose, remove);
+    form->addRow(name);
+    auto start = new QSpinBox;
+    auto length = new QSpinBox;
+    start->setRange(0, p.count() - 1);
+    start->setValue(v.file.isEmpty() ? frame : v.first);
+    length->setRange(1, qMin(30 * p.fps, p.count()));
+    length->setValue(v.last - v.first);
+    auto trim = number(v.trim, 0, 86400, 3);
+    auto x = number(v.x * 100, 0, 100), y = number(v.y * 100, 0, 100);
+    auto scale = number(v.scale * 100, 5, 100), opacity = number(v.opacity * 100, 0, 100);
+    form->addRow("First frame", start);
+    form->addRow("Duration (frames)", length);
+    form->addRow("Source trim (seconds)", trim);
+    form->addRow("Center X (%)", x);
+    form->addRow("Center Y (%)", y);
+    form->addRow("Fit inside canvas (%)", scale);
+    form->addRow("Opacity (%)", opacity);
+    auto errors = new QLabel;
+    errors->setWordWrap(true);
+    form->addRow(errors);
+    QObject::connect(choose, &QPushButton::clicked, &dialog, [&] {
+        auto f = QFileDialog::getOpenFileName(&dialog, "Video layer", {}, "Video (*.mp4 *.webm)");
+        if (f.isEmpty())
+            return;
+        try {
+            auto meta = probeVideo(f);
+            v.file = f;
+            name->setText(QFileInfo(f).fileName());
+            trim->setValue(0);
+            length->setValue(qMin(p.count() - start->value(), qMax(1, int(meta.duration * p.fps))));
+            errors->clear();
+        } catch (const std::exception &e) {
+            errors->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
+        p.video = {};
+        dialog.accept();
+    });
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    form->addRow(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        try {
+            check(!v.file.isEmpty(), "Choose a clip first.");
+            auto meta = probeVideo(v.file);
+            v.first = start->value();
+            v.last = v.first + length->value();
+            v.trim = trim->value();
+            check(v.last <= p.count(), "The video layer extends beyond the timeline.");
+            check(v.trim + (length->value() - 1) / double(p.fps) < meta.duration,
+                  "Reduce duration or source trim.");
+            v.x = x->value() / 100;
+            v.y = y->value() / 100;
+            v.scale = scale->value() / 100;
+            v.opacity = opacity->value() / 100;
+            v.hash = digest(v.file);
+            p.video = v;
+            p.validate();
+            dialog.accept();
+        } catch (const std::exception &e) {
+            errors->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    return dialog.exec() == QDialog::Accepted;
 }
 inline bool audioDialog(QWidget *parent, Project &p, int frame, bool second = false) {
     auto &track = second ? p.backing : p.audio;

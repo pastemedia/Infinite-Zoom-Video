@@ -91,27 +91,48 @@ Obj Project::json(QString root) const {
         sound["second"] =
             Obj{{"uri", ref(backing.file)}, {"sha256", backing.hash}, {"trim", backing.trim},
                 {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
-    return {{"schemaVersion", !backing.file.isEmpty() ? 6
-                              : graded                ? 5
-                              : animated              ? 4
-                              : extended              ? 3
-                                                      : 2},
-            {"captions", titles},
-            {"audio", sound},
-            {"id", id},
-            {"width", w},
-            {"height", h},
-            {"fps", fps},
-            {"seconds", seconds},
-            {"active", active},
-            {"mode", mode},
-            {"scenes", a},
-            {"routes", rs}};
+    Obj result{{"schemaVersion", shutter || !video.file.isEmpty() ? 7
+                                 : !backing.file.isEmpty()        ? 6
+                                 : graded                         ? 5
+                                 : animated                       ? 4
+                                 : extended                       ? 3
+                                                                  : 2},
+               {"captions", titles},
+               {"audio", sound},
+               {"id", id},
+               {"width", w},
+               {"height", h},
+               {"fps", fps},
+               {"seconds", seconds},
+               {"active", active},
+               {"mode", mode},
+               {"scenes", a},
+               {"routes", rs}};
+    if (shutter)
+        result["shutter"] = shutter;
+    if (!video.file.isEmpty())
+        result["video"] =
+            Obj{{"uri", ref(video.file)}, {"sha256", video.hash}, {"first", video.first},
+                {"last", video.last},     {"trim", video.trim},   {"x", video.x},
+                {"y", video.y},           {"scale", video.scale}, {"opacity", video.opacity}};
+    return result;
 }
 void Project::validate() const {
+    check(shutter == 0 || shutter == 90 || shutter == 180 || shutter == 360,
+          "Unsupported shutter angle");
     check(!id.isEmpty() && w >= 64 && w <= 3840 && h >= 64 && h <= 3840 && w * h <= 8294400 &&
               (fps == 24 || fps == 25 || fps == 30) && seconds >= 1 && seconds <= 3600,
           "Invalid canvas or timing");
+    if (!video.file.isEmpty()) {
+        check((video.file.endsWith(".mp4", Qt::CaseInsensitive) ||
+               video.file.endsWith(".webm", Qt::CaseInsensitive)) &&
+                  video.first >= 0 && video.last > video.first && video.last <= count() &&
+                  video.last - video.first <= fps * 30 && video.trim >= 0 && video.trim <= 86400 &&
+                  video.scale >= .05 && video.scale <= 1 && video.x >= 0 && video.x <= 1 &&
+                  video.y >= 0 && video.y <= 1 && video.opacity >= 0 && video.opacity <= 1 &&
+                  QRegularExpression("^[a-f0-9]{64}$").match(video.hash).hasMatch(),
+              "Invalid video layer or timing (maximum 30 seconds)");
+    }
     check(QStringList{"Forward", "Reverse", "Ping-pong", "Loop"}.contains(mode) &&
               routes.contains(active) && routes.size() <= 128 && scenes.size() <= 4096,
           "Invalid route settings");
@@ -187,7 +208,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 6, "Unsupported project format");
+    check(schema >= 1 && schema <= 7, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -200,6 +221,24 @@ Project Project::parse(const Obj &o, QDir d) {
     p.h = o["height"].toInt();
     p.seconds = o["seconds"].toInt();
     p.fps = o["fps"].toInt();
+    if (o.contains("shutter") || o.contains("video")) {
+        check(schema == 7, "Video and motion blur require schema 7");
+        if (o.contains("shutter"))
+            p.shutter = o["shutter"].toInt(-1);
+        if (o.contains("video")) {
+            auto v = o["video"].toObject();
+            check(!v["uri"].toString().isEmpty(), "Missing video path");
+            p.video = {QDir::cleanPath(d.absoluteFilePath(v["uri"].toString())),
+                       v["sha256"].toString(),
+                       v["first"].toInt(-1),
+                       v["last"].toInt(-1),
+                       v["trim"].toDouble(-1),
+                       v["x"].toDouble(-1),
+                       v["y"].toDouble(-1),
+                       v["scale"].toDouble(-1),
+                       v["opacity"].toDouble(-1)};
+        }
+    }
     for (auto title : o["captions"].toArray()) {
         auto c = title.toObject();
         check(!c.contains("effect") || (schema >= 4 && c["effect"].isString()),

@@ -38,3 +38,9 @@ The OpenGL preview test passed on a virtual X display using software Mesa. The t
 On the Linux cloud host with Xvfb and software Mesa the masked Window demo at frame 1 had a sampled mean absolute RGB difference of 0.43 on an 8-bit scale between GL and CPU. The playback probe showed 10 frames and skipped 10 under concurrent integration load. This exercises graphics functionality and provides no evidence of a hardware speedup.
 
 A two-second stereo fixture was packaged by the installed Windows app under Wine and exported to H.264/AAC. The decoded channel check passed left-only, overlapping, right-only and silent intervals. The mix test uses deterministic noise for measurement.
+
+## 2.1.0 video and OpenGL checks
+
+Using software Mesa and a virtual display, a 384 × 216 Window project with a silent H.264 layer and 180° shutter exported 24 PNGs through the OpenGL worker. A second run without display access logged CPU fallback and completed 24 PNGs. The preview check measured a sampled mean absolute error of 0.96 per 8-bit RGB channel. Proxy playback displayed 10 frames and skipped 8 before the check stopped. The proxy bypasses shutter sampling during playback. These results do not measure a physical GPU.
+
+The installed Windows app under Wine imported the packaged video layer and produced a 72-frame 1080p H.264 export with motion blur and captions. FFprobe reported 3.0 seconds.

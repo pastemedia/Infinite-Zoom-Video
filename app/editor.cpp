@@ -328,6 +328,8 @@ class Ribbon : public QWidget {
     QStringList labels;
     std::function<void(int)> seek;
     double pos = 0;
+    VideoLayer video;
+    int fps = 30;
     QList<double> markers;
     QList<QPair<double, double>> titles;
     int total = 1, drag = -1, handle = 0, anchor = 0;
@@ -453,6 +455,26 @@ class Ribbon : public QWidget {
                 p.fillRect(int(width() * narration->second->start / narration->length), 52, 2, 38,
                            QColor("#ff9f80"));
         }
+        int bottom = narration ? 92 : 53;
+        if (!video.file.isEmpty()) {
+            p.fillRect(0, bottom, width(), 18, QColor("#111923"));
+            QRect band(qRound(double(video.first) * width() / total), bottom,
+                       qMax(1, qRound(double(video.last - video.first) * width() / total)), 18);
+            p.fillRect(band, QColor("#235e82"));
+            p.setPen(QColor("#d5f0ff"));
+            p.drawText(band.adjusted(5, 0, -3, 0), Qt::AlignVCenter,
+                       fontMetrics().elidedText("VIDEO   " + QFileInfo(video.file).fileName(),
+                                                Qt::ElideMiddle, qMax(0, band.width() - 10)));
+            bottom += 20;
+        }
+        p.setPen(QColor("#aab9ce"));
+        int skip = qMax(1, int(std::ceil(84. * total / (fps * qMax(1, width())))));
+        for (int t = 0; t * fps < total; t += skip) {
+            int at = qRound(double(t * fps) * width() / total);
+            p.drawLine(at, bottom + 2, at, bottom + 8);
+            p.drawText(at + 4, bottom + 14,
+                       QString("%1:%2").arg(t / 60).arg(t % 60, 2, 10, QChar('0')));
+        }
         p.setPen(QPen(QColor("#ffbd70"), 2));
         int x = int(width() * pos);
         p.drawLine(x, 0, x, height());
@@ -513,7 +535,7 @@ class Editor : public QMainWindow {
         audioPool.clear();
         monitor.stop();
         ribbon->narration.reset();
-        ribbon->setFixedHeight(a.file.isEmpty() ? 60 : 94);
+
         mute->setVisible(!a.file.isEmpty());
         volume->setVisible(!a.file.isEmpty());
         peakLabel->clear();
@@ -576,6 +598,8 @@ class Editor : public QMainWindow {
     QProcess worker;
     bool glFailed = false;
     QAction *accelerated = nullptr;
+    QAction *gpuExport = nullptr;
+    QComboBox *blur = new QComboBox;
     QTemporaryDir snapshot;
     QByteArray progress;
     QList<Step> &steps() { return project.steps(); }
@@ -591,6 +615,10 @@ class Editor : public QMainWindow {
     void note(QString s) { statusBar()->showMessage(s); }
     void stop() {
         monitor.stop();
+        if (elapsed.isValid() && project.shutter && quality->currentIndex() != 3) {
+            invalidateFrames();
+            request();
+        }
         elapsed.invalidate();
         play->setText("Play");
     }
@@ -779,6 +807,7 @@ class Editor : public QMainWindow {
         setWindowTitle(title->text() + (dirty ? " *" : "") + "  |  Omega Infinite Zoom Studio");
         timeline->setRange(0, project.count() - 1);
         canvas->aspect = {project.w, project.h};
+        blur->setCurrentIndex(blur->findData(project.shutter));
         mode->setCurrentText(project.mode);
         rate->setCurrentText(QString::number(project.fps));
         format->setCurrentText(project.w == project.h  ? "Square"
@@ -817,6 +846,10 @@ class Editor : public QMainWindow {
         ribbon->markers.clear();
         ribbon->drag = -1;
         ribbon->total = project.count();
+        ribbon->video = project.video;
+        ribbon->fps = project.fps;
+        ribbon->setFixedHeight((project.audio.file.isEmpty() ? 53 : 92) +
+                               (project.video.file.isEmpty() ? 0 : 20) + 20);
         ribbon->titles.clear();
         for (auto &c : project.captions)
             ribbon->titles.append(
@@ -954,6 +987,14 @@ class Editor : public QMainWindow {
                 step.hold = 0;
             frame = 0;
         }
+        if (edit) {
+            p.video = {};
+            p.shutter = 0;
+        }
+        // Proxy playback prioritizes timing. A paused frame and Full always
+        // use the project shutter, so drop proxy cache entries on Play and Stop.
+        if (elapsed.isValid() && quality->currentIndex() != 3)
+            p.shutter = 0;
         // Keep artwork and animated text separate for native OpenGL compositing.
         p.captions.clear();
         rendering = true;
@@ -1017,7 +1058,9 @@ class Editor : public QMainWindow {
                         request();
                         return;
                     }
-                    if (elapsed.isValid() && quality->currentIndex() == 0) {
+                    if (elapsed.isValid() && quality->currentIndex() == 0 &&
+                        (project.video.file.isEmpty() || frame < project.video.first ||
+                         frame >= project.video.last)) {
                         const auto budget = 1000 / project.fps;
                         if (ms > budget * 1.25)
                             adaptiveSide = qMax(480, adaptiveSide - 160);
@@ -1497,6 +1540,8 @@ class Editor : public QMainWindow {
         paused = false;
         progress.clear();
         batchLabel.clear();
+        if (gpuExport->isChecked())
+            command << "--gpu";
         command << "--project" << snapshot.path() << "--control" << controlPath;
         worker.start(QCoreApplication::applicationFilePath(), command);
         check(worker.waitForStarted(), "Cannot launch worker");
@@ -1808,6 +1853,9 @@ class Editor : public QMainWindow {
             return false;
         play->click();
         bool ok = waitFor([&] { return shown >= 10 && timeline->value() > 9; });
+        if (!ok)
+            qWarning() << "Playback deadline missed" << shown << "frames shown," << dropped
+                       << "skipped, timeline" << timeline->value();
         if (ok && !shot.isEmpty())
             ok = grab().save(shot);
         stop();
@@ -1955,6 +2003,9 @@ class Editor : public QMainWindow {
         exportButton = button(top, "Export", [&] { exportJob(); }, "Ctrl+E");
         exportButton->setObjectName("accent");
         auto tools = menuBar()->addMenu("&Journey");
+        gpuExport = tools->addAction("Render exports with OpenGL");
+        gpuExport->setCheckable(true);
+        gpuExport->setToolTip("Use the graphics driver for artwork. Encoding remains on CPU.");
         tools->addAction(
             "Automatic journey…", this, [&] { generate(false); }, QKeySequence("Ctrl+Shift+J"));
         tools->addAction("Expand artwork…", this, [&] { generate(true); });
@@ -2038,7 +2089,7 @@ class Editor : public QMainWindow {
             bool ok = canvas->accelerate(on);
             accelerated->setChecked(on && ok);
             note(!ok  ? "OpenGL unavailable. Using CPU preview."
-                 : on ? "OpenGL preview enabled. Export stays on the CPU."
+                 : on ? "OpenGL preview enabled. Export settings are in Journey."
                       : "CPU preview enabled.");
         });
         view->addAction("Clear preview frames", this, [&] {
@@ -2213,7 +2264,10 @@ class Editor : public QMainWindow {
                 edit = false;
                 base = timeline->value() == timeline->maximum() ? 0 : timeline->value();
                 hits = shown = dropped = 0;
-                ++epoch;
+                if (project.shutter && quality->currentIndex() != 3)
+                    invalidateFrames();
+                else
+                    ++epoch;
                 timeline->setValue(base);
                 lastShown = -1;
                 startAudio();
@@ -2256,6 +2310,25 @@ class Editor : public QMainWindow {
         scroll->setWidget(inspector);
         split->addWidget(scroll);
         split->setSizes({235, 760, 300});
+        split->setHandleWidth(5);
+        split->setStretchFactor(1, 1);
+        auto spaces = new QComboBox;
+        spaces->setAccessibleName("Workspace");
+        spaces->addItems({"Edit", "Arrange", "Preview"});
+        spaces->setToolTip("Workspace • F6 Edit, F7 Arrange, F8 Preview");
+        bar->insertWidget(1, spaces);
+        connect(spaces, &QComboBox::currentIndexChanged, this, [left, scroll, split](int mode) {
+            left->setVisible(mode != 2);
+            scroll->setVisible(mode == 0);
+            if (mode == 0)
+                split->setSizes({235, 760, 300});
+            if (mode == 1)
+                split->setSizes({350, 940, 0});
+        });
+        for (int i = 0; i < 3; ++i)
+            view->addAction(
+                spaces->itemText(i) + " workspace", this, [spaces, i] { spaces->setCurrentIndex(i); },
+                QKeySequence(QString("F%1").arg(6 + i)));
         auto form = new QFormLayout(inspector);
         form->addRow(heading("JOURNEY"));
         auto combo = [&](QString label, QComboBox *box, QStringList items, auto fn) {
@@ -2421,6 +2494,35 @@ class Editor : public QMainWindow {
         layout->addLayout(trackbar);
         trackbar->addWidget(heading("  TRACKS   "));
         button(
+            trackbar, "Video…",
+            [&] {
+                if (steps().empty()) {
+                    note("Open a journey or import artwork first.");
+                    return;
+                }
+                stop();
+                auto draft = project;
+                if (videoDialog(this, draft, timeline->value())) {
+                    change([&] { project = draft; });
+                    seek(project.video.file.isEmpty() ? timeline->value() : project.video.first);
+                }
+            },
+            "Ctrl+Shift+V");
+        blur->addItem("Blur off", 0);
+        for (int angle : {90, 180, 360})
+            blur->addItem(QString("Blur %1°").arg(angle), angle);
+        blur->setToolTip(
+            "Four samples in Full, paused preview and export. Proxy playback bypasses blur.");
+        blur->setAccessibleName("Motion blur shutter angle");
+        trackbar->addWidget(blur);
+        connect(blur, &QComboBox::currentIndexChanged, this, [this](int) {
+            if (syncing)
+                return;
+            int frame = timeline->value();
+            change([&] { project.shutter = blur->currentData().toInt(); });
+            seek(frame);
+        });
+        button(
             trackbar, "Captions",
             [&] {
                 if (steps().isEmpty())
@@ -2552,7 +2654,11 @@ class Editor : public QMainWindow {
                 auto pos = progress.indexOf('\n');
                 auto o = QJsonDocument::fromJson(progress.left(pos)).object();
                 progress.remove(0, pos + 1);
-                if (o["stage"] == "batch") {
+                if (o["stage"] == "cpu-fallback")
+                    note("OpenGL unavailable. Continuing with CPU rendering.");
+                else if (o["stage"] == "rendering")
+                    note("Rendering artwork with OpenGL…");
+                else if (o["stage"] == "batch") {
                     batchLabel = QString("Batch %1/%2  ·  %3  ·  ")
                                      .arg(o["index"].toInt())
                                      .arg(o["jobs"].toInt())
@@ -2612,7 +2718,12 @@ int main(int argc, char **argv) {
     app.setApplicationName("Omega Infinite Zoom Studio");
     app.setStyle("Fusion");
     app.setStyleSheet(R"(
- QWidget{background:#191e26;color:#dce4ed;font-size:13px;}
+ QWidget{background:#171c24;color:#dce4ed;font-size:13px;}
+ QSplitter::handle{background:#0f141c;}
+ QSplitter::handle:hover{background:#3a887e;}
+ QMenuBar{padding:2px;background:#11161c;}
+ QMenuBar::item:selected{background:#24534f;}
+ QToolTip{background:#253447;color:#f0f6fc;padding:6px;border:1px solid #47627a;}
  QLineEdit,QTableWidget{background:#121820;padding:5px;border:1px solid #354150;border-radius:4px;}
  QComboBox QAbstractItemView::item:selected,QMenu::item:selected{background:#24534f;}
  QMenu::item{padding:6px 25px 6px 12px;} QPushButton:focus,QComboBox:focus,QLineEdit:focus,QDoubleSpinBox:focus{border:1px solid #65dfcc;}

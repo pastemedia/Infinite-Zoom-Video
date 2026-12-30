@@ -39,6 +39,16 @@ struct Audio {
     QString file, hash;
     double trim = 0, delay = 0, gain = 0, fade = 0;
 };
+struct VideoLayer {
+    QString file, hash;
+    int first = 0, last = 1;
+    double trim = 0, x = .5, y = .5, scale = .5, opacity = 1;
+};
+struct VideoInfo {
+    QSize size;
+    double duration;
+};
+VideoInfo probeVideo(const QString &path);
 struct Step {
     QString scene;
     double x = .33, y = .33, r = .34, weight = 0, hold = 0, rotation = 0, feather = 0;
@@ -54,6 +64,8 @@ struct Project {
     QMap<QString, Scene> scenes;
     QList<Caption> captions;
     Audio audio, backing;
+    VideoLayer video;
+    int shutter = 0;
     QMap<QString, QList<Step>> routes{{"main", {}}};
     QList<Step> &steps() { return routes[active]; }
     int count() const { return seconds * fps; }
@@ -103,7 +115,20 @@ void validateAudio(QString);
 void bundle(Project, QString);
 void unpack(QString, QString);
 void paintCaptions(QPainter &, QSize, const QList<Caption> &, int fps, int frame);
+class VideoReader {
+    QProcess decoder;
+    QImage current;
+    QString key;
+    int index = -1;
+    void stop();
+
+  public:
+    ~VideoReader() { stop(); }
+    QImage read(const VideoLayer &, int fps, int n, QSize canvas);
+};
 class Renderer {
+    VideoReader video;
+    QImage artwork(const Project &, const Route &, double, QSize);
     struct Pyramid {
         QString path;
         QList<QSize> sizes;

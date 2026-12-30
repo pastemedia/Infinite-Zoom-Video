@@ -2,6 +2,7 @@
 #include "core/automation.h"
 #include "core/studio.h"
 #include "exportprofile.h"
+#include "imagepipe.h"
 #include "narration.h"
 #include <csignal>
 #include <exception>
@@ -142,6 +143,8 @@ int cli(QStringList args) {
                                        "--out",      folder.filePath(job["file"].toString())};
                 if (!control.isEmpty())
                     command << "--control" << control;
+                if (args.contains("--gpu"))
+                    command << "--gpu";
                 int code = cli(command);
                 status = 6;
                 job["status"] = code == 0 ? "complete" : code == 5 ? "cancelled" : "failed";
@@ -155,6 +158,13 @@ int cli(QStringList args) {
         }
         status = 3;
         Arr hashes, warnings;
+        if (!p.video.file.isEmpty()) {
+            auto meta = probeVideo(p.video.file);
+            check(p.video.trim + (p.video.last - p.video.first - 1) / double(p.fps) < meta.duration,
+                  "Video is shorter than the selected interval");
+            check(digest(p.video.file) == p.video.hash, "Video changed. Choose the clip again.");
+            hashes << p.video.hash;
+        }
         for (const auto &track : {p.audio, p.backing})
             if (!track.file.isEmpty()) {
                 validateAudio(track.file);
@@ -291,10 +301,22 @@ int cli(QStringList args) {
         QLockFile lock(job + "/worker.lock");
         check(lock.tryLock(), "Job busy");
         QString manifest = job + "/manifest.json";
+        bool gpu = args.contains("--gpu");
+        QImage initial;
+        if (gpu) {
+            try {
+                initial = ImagePipe::frame(p, 0, size, false, true);
+            } catch (const std::exception &) {
+                gpu = false;
+                info({{"stage", "cpu-fallback"}});
+            }
+        }
+        if (gpu)
+            info({{"stage", "rendering"}, {"backend", gpu ? "OpenGL" : "CPU"}});
         Obj identity{{"project", p.json()},
                      {"hashes", hashes},
                      {"preset", preset},
-                     {"renderer", QString("5-") + qVersion()}};
+                     {"renderer", QString(gpu ? "gl6-" : "6-") + qVersion()}};
         QByteArray key =
             QCryptographicHash::hash(QJsonDocument(identity).toJson(), QCryptographicHash::Sha256)
                 .toHex();
@@ -357,7 +379,9 @@ int cli(QStringList args) {
                 digest(file) == done.at(n).toString())
                 continue;
             status = 7;
-            auto img = renderer.frame(p, route, n, size);
+            auto img = !gpu     ? renderer.frame(p, route, n, size)
+                       : n == 0 ? std::move(initial)
+                                : ImagePipe::frame(p, n, size, false, true);
             finishWrite();
             check(QStorageInfo(job).bytesAvailable() > qint64(size.width()) * size.height() * 5,
                   "Scratch disk full");
@@ -379,6 +403,9 @@ int cli(QStringList args) {
         finishWrite();
         cancelled();
         int source = 0;
+        if (!p.video.file.isEmpty())
+            check(hashes.at(source++).toString() == digest(p.video.file),
+                  "Video changed during export");
         for (const auto &track : {p.audio, p.backing})
             if (!track.file.isEmpty())
                 check(hashes.at(source++).toString() == digest(track.file),

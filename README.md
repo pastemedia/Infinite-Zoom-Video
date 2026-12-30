@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.1.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.1.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.1.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -21,6 +21,18 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 7. **Ctrl+E** starts a separate worker. Use a fresh output filename for MP4 or WebM or a fresh directory name for PNG. Leave the scratch folder beside the output while exporting. Cancel preserves committed checkpoints. Reselect the same destination to resume a matching job.
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
+
+## Workspaces and video
+
+Use **F6** for Edit with both panels, **F7** for Arrange with a wider scene browser or **F8** for a large Preview with both side panels hidden. The workspace selector above the canvas switches between them. The ruler shows minutes and seconds.
+
+Open a journey and press **Ctrl+Shift+V** or choose **Video** on the track bar. Choose an upright H.264 MP4 or VP9 WebM up to 128 MiB and 4K. The project accepts one silent video overlay, up to 30 seconds long. Set its first frame, length in frames and source trim in seconds. Position its center as percentages of the canvas and adjust fit and opacity. A blue timeline strip marks the clip interval. The artwork moves behind it. Add audio separately with the WAV controls. Packaging includes the complete source clip, including any original sound and unused footage. Review the source before sharing.
+
+Choose **Blur 90°**, **180°** or **360°** for increasingly long camera exposures. Four samples are combined in linear light. Captions and the video overlay remain sharp. Use Full or pause on the timeline to inspect motion blur. Proxy playback skips it to favor smooth timing. Portal editing isolates the artwork. Scrub the timeline to see the composite.
+
+Choose **Journey → Render exports with OpenGL** or pass `--gpu` to render or batch. The isolated graphics worker rasterizes the artwork layers and returns full-size frames for checkpointing and software encoding. If the first frame fails the worker switches to CPU rendering. Later errors stop the job. Resume with the same renderer or use a new output path. A software graphics driver may be slower. This option is off by default.
+
+Video or blur requires version 2.1 or later. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
 
 ## Scene color
 
@@ -56,7 +68,7 @@ Press **Space** to play. The composition header shows displayed frames per secon
 
 For large upright JPEGs up to 32 MP, reduced previews can load a smaller image directly from the JPEG decoder. Choose **Full** to check fine detail. Export uses the original artwork.
 
-Choose **View → OpenGL preview** to draw the composition, scale the image, composite animated captions and display editing guides through OpenGL. Qt uses the available graphics driver, which can be software on remote desktops. If context creation fails the editor continues on CPU. Leave this session-only option off if your driver is unreliable. The isolated worker also rasterizes artwork and overlays into OpenGL framebuffers. Scene traversal, grading, transitions and all exports remain CPU-based. Readback can make OpenGL slower on some systems. If you see artifacts or slower playback, turn it off.
+Choose **View → OpenGL preview** to draw the composition, scale the image, composite animated captions and display editing guides through OpenGL. Qt uses the available graphics driver, which can be software on remote desktops. If context creation fails the editor continues on CPU. Leave this session-only option off if your driver is unreliable. The isolated worker also rasterizes artwork and overlays into OpenGL framebuffers. Scene traversal, grading, transitions and video encoding use the CPU. Export rendering has a separate OpenGL option. Readback can make OpenGL slower on some systems. If you see artifacts or slower playback, turn it off.
 
 **View → Clear preview frames** drops the timeline cache. This cache holds up to 96 MiB of image data in addition to decoded assets. Project edits and quality changes invalidate it. Source checks use file size and modification time. Restart the editor if you replaced artwork while preserving both.
 

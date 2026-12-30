@@ -1,0 +1,98 @@
+#include "core/studio.h"
+namespace oz {
+static QString mediaTool(QString name) {
+#ifdef Q_OS_WIN
+    return QCoreApplication::applicationDirPath() + "/" + name + ".exe";
+#else
+    return name;
+#endif
+}
+static QStringList inputOptions(const QString &path) {
+    // Force the local container demuxer and disable foreign protocols.
+    return {"-v",   "error", "-protocol_whitelist",
+            "file", "-f",    path.endsWith(".mp4", Qt::CaseInsensitive) ? "mov" : "matroska"};
+}
+VideoInfo probeVideo(const QString &path) {
+    QFileInfo file(path);
+    check(file.isFile() && file.size() > 0 && file.size() <= (128 << 20),
+          "Missing or oversized video (128 MiB maximum)");
+    QProcess proc;
+    proc.start(mediaTool("ffprobe"),
+               inputOptions(path) +
+                   QStringList{"-select_streams", "v:0", "-show_entries",
+                               "stream=codec_name,width,height,duration:format=duration", "-of", "json",
+                               file.absoluteFilePath()});
+    if (!proc.waitForFinished(12000)) {
+        proc.kill();
+        proc.waitForFinished();
+        check(false, "Video probe unavailable or timed out");
+    }
+    auto json = QJsonDocument::fromJson(proc.readAllStandardOutput()).object();
+    auto stream = json["streams"].toArray().at(0).toObject();
+    auto codec = stream["codec_name"].toString();
+    QSize size(stream["width"].toInt(), stream["height"].toInt());
+    double duration = stream["duration"].toString().toDouble();
+    if (duration <= 0)
+        duration = json["format"].toObject()["duration"].toString().toDouble();
+    check(proc.exitCode() == 0 && (codec == "h264" || codec == "vp9") && size.width() > 0 &&
+              size.height() > 0 && size.width() <= 4096 && size.height() <= 4096 &&
+              size.width() * size.height() <= 8847360 && duration > 0 && duration <= 86400,
+          "Use a local H.264 MP4 or VP9 WebM with a known duration, up to 4K");
+    return {size, duration};
+}
+void VideoReader::stop() {
+    if (decoder.state() != QProcess::NotRunning) {
+        decoder.kill();
+        decoder.waitForFinished(3000);
+    }
+    decoder.close();
+    key.clear();
+    index = -1;
+    current = {};
+}
+QImage VideoReader::read(const VideoLayer &v, int fps, int n, QSize canvas) {
+    QFileInfo src(v.file);
+    auto id =
+        QString::fromUtf8(QJsonDocument(Arr{v.file, v.hash, double(src.size()),
+                                            double(src.lastModified().toMSecsSinceEpoch()), fps, v.trim,
+                                            v.scale, v.last - v.first, canvas.width(), canvas.height()})
+                              .toJson(QJsonDocument::Compact));
+    if (id != key || n < index) {
+        stop();
+        auto meta = probeVideo(v.file);
+        check(digest(v.file) == v.hash, "Video has changed. Select it again.");
+        check(v.trim + (v.last - v.first - 1) / double(fps) < meta.duration,
+              "Video is too short for this placement");
+        QSize scaled = meta.size.scaled(canvas * v.scale, Qt::KeepAspectRatio).expandedTo({1, 1});
+        current = QImage(scaled, QImage::Format_RGB32);
+        check(!current.isNull(), "Video buffer allocation failed");
+        auto args = inputOptions(v.file);
+        args << "-nostdin" << "-threads" << "2" << "-ss" << QString::number(v.trim, 'f', 6)
+             << "-noautorotate" << "-i" << src.absoluteFilePath() << "-map" << "0:v:0" << "-an" << "-sn"
+             << "-vf" << QString("scale=%1:%2").arg(scaled.width()).arg(scaled.height()) << "-r"
+             << QString::number(fps) << "-frames:v" << QString::number(v.last - v.first) << "-threads"
+             << "1" << "-pix_fmt" << "bgra" << "-f" << "rawvideo"
+             << "pipe:1";
+        decoder.start(mediaTool("ffmpeg"), args);
+        check(decoder.waitForStarted(4000), "Cannot start video decoder");
+        key = id;
+    }
+    QElapsedTimer clock;
+    clock.start();
+    while (index < n) {
+        qint64 used = 0;
+        while (used < current.sizeInBytes()) {
+            auto bytes = decoder.read(reinterpret_cast<char *>(current.bits()) + used,
+                                      current.sizeInBytes() - used);
+            if (bytes < 0 || clock.elapsed() > 24000 || (!bytes && !decoder.waitForReadyRead(5000))) {
+                auto why = QString::fromUtf8(decoder.readAllStandardError()).left(160);
+                stop();
+                check(false, "Video frame unavailable. Check clip timing. " + why);
+            }
+            used += bytes;
+        }
+        ++index;
+    }
+    return current;
+}
+} // namespace oz

@@ -125,6 +125,12 @@ class ImagePipe {
     }
     ImageResult query(Obj request, QSize expected) {
         if (proc.state() == QProcess::NotRunning) {
+            if (gpu && qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
+                // Export itself uses the offscreen platform. A GL worker needs the native driver.
+                auto env = QProcessEnvironment::systemEnvironment();
+                env.remove("QT_QPA_PLATFORM");
+                proc.setProcessEnvironment(env);
+            }
             proc.start(QCoreApplication::applicationFilePath(),
                        {gpu ? "image-worker-gl" : "image-worker"});
             if (!proc.waitForStarted())
@@ -135,7 +141,7 @@ class ImagePipe {
         if (proc.write(bytes) != bytes.size())
             fail();
         while (!proc.canReadLine())
-            if (!proc.waitForReadyRead(30000))
+            if (!proc.waitForReadyRead(gpu ? 120000 : 30000))
                 fail();
         auto result = QJsonDocument::fromJson(proc.readLine()).object();
         if (result.contains("error"))
