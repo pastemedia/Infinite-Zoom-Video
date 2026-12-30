@@ -21,14 +21,14 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.3.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.4.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
 Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.3.0" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.4.0" Journey
 ```
 
 ## Narration monitoring
@@ -80,3 +80,7 @@ Run `python tests/layers.py build/release/omegazoom` with the same FFmpeg setup.
 ## Version 2.3 motion
 
 Run the layered video suite above. It compares the initial, intermediate and fully transparent frames, verifies a schema 9 package round trip, checks malformed keys and rejects motion in schema 8. The editor smoke test zooms the timeline to 4× and drags a transition tab to one frame, then undoes the edit. The installed test includes motion on its VP9 clip.
+
+## Version 2.4 video editing
+
+The layered suite verifies five distinct curve samples, common endpoints, invalid curves, schema rejection and portable round trips. The editor test waits for both timeline thumbnails, drags a key, moves and resizes its pose using mouse events, then undoes all three changes and compares the manifest to the original. To capture an editor image, run an animated two-clip project with `--layers-test path.png` and use a fresh output path.

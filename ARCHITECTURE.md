@@ -95,3 +95,9 @@ Each layer has its own reader. Preview workers retain up to 12 MiB of decoded fr
 Any clip with motion selects schema 9. Other projects retain their earlier schema. The optional motion array on a clip contains 1–100 objects with strictly increasing integer percent values from 1 through 100 and normalized x, y, scale and opacity in the same ranges as the base layer. The base pose is at 0%. The first and final included frames map to 0% and 100%. A one-frame clip uses its base pose. Each segment interpolates with cubic smoothstep. The last pose holds. Entrance and exit effects apply after pose evaluation.
 
 One sequential decoder per active layer uses the largest fit requested by its base or keys. The compositor rescales that image for the current pose. Preview lookahead ranges from two through six frames based on pixel count. Speculative frames enter the bounded cache without being displayed ahead of the clock.
+
+## Video easing in 2.4
+
+Schema 10 adds the optional curve string on a video motion key. A missing field means Smooth (cubic smoothstep), preserving schema 9 playback. Linear, Ease in (quadratic), Ease out (inverse quadratic) and Hold (step on arrival) apply to the incoming segment across center, fit and opacity. Only non-default curves require schema 10. Canvas placement updates the base or an exact percentage key and preserves existing curve and opacity. Dragging a key clamps it between its neighbours.
+
+The assets thread decodes the first trimmed frame into a 128 × 72 bounding box. The editor caches up to 24 source thumbnails by path, digest, trim and file metadata. Thumbnail failures leave the filename visible.

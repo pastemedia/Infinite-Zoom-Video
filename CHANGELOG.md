@@ -1,3 +1,9 @@
+# 2.4.0 • Direct video editing
+
+- Select a strip or diamond to move or resize its pose on the canvas.
+- Drag video keys between adjacent keys. Choose Smooth, Linear, Ease in, Ease out or Hold for each incoming segment.
+- Identify video clips by their first trimmed frame on the timeline.
+
 # 2.3.0 • Video motion and timeline zoom
 
 - Animate layer center, fit and opacity with eased keys at percentages of the clip duration.

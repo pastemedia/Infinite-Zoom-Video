@@ -93,8 +93,13 @@ Obj Project::json(QString root) const {
                 {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
     bool keyed =
         std::any_of(clips.cbegin(), clips.cend(), [](const auto &v) { return !v.motion.empty(); });
+    bool curves = false;
+    for (const auto &v : clips)
+        for (const auto &k : v.motion)
+            curves |= k.curve != "Smooth";
     bool layered = keyed || clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
-    Obj result{{"schemaVersion", keyed                       ? 9
+    Obj result{{"schemaVersion", curves                      ? 10
+                                 : keyed                     ? 9
                                  : layered                   ? 8
                                  : shutter || !clips.empty() ? 7
                                  : !backing.file.isEmpty()   ? 6
@@ -125,12 +130,16 @@ Obj Project::json(QString root) const {
             clip["transitionFrames"] = video.transitionFrames;
             if (!video.motion.empty()) {
                 Arr keys;
-                for (const auto &k : video.motion)
-                    keys.append(Obj{{"percent", k.percent},
-                                    {"x", k.x},
-                                    {"y", k.y},
-                                    {"scale", k.scale},
-                                    {"opacity", k.opacity}});
+                for (const auto &k : video.motion) {
+                    Obj key{{"percent", k.percent},
+                            {"x", k.x},
+                            {"y", k.y},
+                            {"scale", k.scale},
+                            {"opacity", k.opacity}};
+                    if (k.curve != "Smooth")
+                        key["curve"] = k.curve;
+                    keys.append(key);
+                }
                 clip["motion"] = keys;
             }
             layers.append(clip);
@@ -151,8 +160,9 @@ void Project::validate() const {
     for (const auto &video : clips) {
         int prior = 0;
         for (const auto &k : video.motion) {
-            check(k.percent > prior && k.percent <= 100 && k.x >= 0 && k.x <= 1 && k.y >= 0 &&
-                      k.y <= 1 && k.scale >= .05 && k.scale <= 1 && k.opacity >= 0 && k.opacity <= 1,
+            check(VideoKey::curves().contains(k.curve) && k.percent > prior && k.percent <= 100 &&
+                      k.x >= 0 && k.x <= 1 && k.y >= 0 && k.y <= 1 && k.scale >= .05 && k.scale <= 1 &&
+                      k.opacity >= 0 && k.opacity <= 1,
                   "Invalid video keyframe. Use increasing positions from 1 to 100 percent.");
             prior = k.percent;
         }
@@ -246,7 +256,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 9, "Unsupported project format");
+    check(schema >= 1 && schema <= 10, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -283,12 +293,14 @@ Project Project::parse(const Obj &o, QDir d) {
                                       layered ? v["transitionFrames"].toInt(-1) : 0});
             if (v.contains("motion")) {
                 auto keys = v["motion"].toArray();
-                check(schema == 9 && !keys.empty() && keys.size() <= 100, "Invalid video motion track");
+                check(schema >= 9 && !keys.empty() && keys.size() <= 100, "Invalid video motion track");
                 for (auto item : keys) {
                     auto k = item.toObject();
-                    p.clips.last().motion.append(VideoKey{k["percent"].toInt(-1), k["x"].toDouble(-1),
-                                                          k["y"].toDouble(-1), k["scale"].toDouble(-1),
-                                                          k["opacity"].toDouble(-1)});
+                    check(schema >= 10 || !k.contains("curve"), "Video easing requires schema 10");
+                    p.clips.last().motion.append(
+                        VideoKey{k["percent"].toInt(-1), k["x"].toDouble(-1), k["y"].toDouble(-1),
+                                 k["scale"].toDouble(-1), k["opacity"].toDouble(-1),
+                                 k.contains("curve") ? k["curve"].toString() : QString("Smooth")});
                 }
             }
         }

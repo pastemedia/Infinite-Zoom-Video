@@ -62,6 +62,24 @@ class GLPreview final : public QOpenGLWidget {
 class Canvas : public QWidget {
   public:
     QImage image;
+    int layer = -1;
+    QSize media;
+    VideoKey pose{}, startPose{};
+    QPointF press;
+    bool dragging = false, scaling = false;
+    std::function<void(int, VideoKey)> place;
+    QRectF videoBox() const {
+        QRectF a = area();
+        QSizeF s = QSizeF(media).scaled(a.size(), Qt::KeepAspectRatio) * pose.scale;
+        QRectF r(QPointF(), s);
+        r.moveCenter(a.topLeft() + QPointF(a.width() * pose.x, a.height() * pose.y));
+        return r;
+    }
+    void deselect() {
+        layer = -1;
+        dragging = false;
+        redraw();
+    }
     QList<Caption> captions;
     int captionFrame = 0, captionRate = 30;
     QSize aspect{16, 9};
@@ -85,6 +103,10 @@ class Canvas : public QWidget {
         return {qBound(0., v.x() / box().width(), 1.), qBound(0., v.y() / box().height(), 1.)};
     }
     void keyPressEvent(QKeyEvent *e) override {
+        if (layer >= 0 && e->key() == Qt::Key_Escape) {
+            deselect();
+            return;
+        }
         if (editing && portal.quad.isEmpty() && e->key() >= Qt::Key_Left && e->key() <= Qt::Key_Down) {
             double amount = e->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1;
             auto next = portal;
@@ -205,6 +227,22 @@ class Canvas : public QWidget {
             paintCaptions(p, image.size(), captions, captionRate, captionFrame);
             p.restore();
         }
+        if (layer >= 0 && !media.isEmpty()) {
+            auto b = videoBox();
+            p.save();
+            p.setPen(QPen(QColor("#6fffd2"), 2));
+            p.drawRect(b);
+            for (auto c : {b.topLeft(), b.topRight(), b.bottomLeft(), b.bottomRight()})
+                p.fillRect(QRectF(c.x() - 5, c.y() - 5, 10, 10), QColor("#6fffd2"));
+            auto label = QString("V%1   ·   %2%   ·   Fit %3%")
+                             .arg(layer + 1)
+                             .arg(pose.percent)
+                             .arg(qRound(100 * pose.scale));
+            QRectF tag(qBound(0., b.left(), qMax(0., width() - 190.)), qMax(0., b.top() - 27), 190, 22);
+            p.fillRect(tag, QColor("#112831"));
+            p.drawText(tag, Qt::AlignCenter, label);
+            p.restore();
+        }
         if (safe) {
             p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt::DashLine));
             p.drawRect(
@@ -239,6 +277,21 @@ class Canvas : public QWidget {
         }
     }
     void mousePressEvent(QMouseEvent *e) override {
+        if (layer >= 0 && e->button() == Qt::LeftButton) {
+            auto b = videoBox();
+            press = e->position();
+            scaling = false;
+            for (auto c : {b.topLeft(), b.topRight(), b.bottomLeft(), b.bottomRight()})
+                scaling |= QLineF(c, press).length() <= 10;
+            if (!scaling && !b.contains(press)) {
+                deselect();
+                return;
+            }
+            setFocus();
+            dragging = true;
+            startPose = pose;
+            return;
+        }
         if (!editing)
             return;
         vertex = -1;
@@ -271,6 +324,21 @@ class Canvas : public QWidget {
         }
     }
     void mouseMoveEvent(QMouseEvent *e) override {
+        if (dragging && !area().isEmpty()) {
+            auto d = e->position() - press;
+            auto c = videoBox().center();
+            if (scaling)
+                pose.scale = qBound(.05,
+                                    startPose.scale * QLineF(c, e->position()).length() /
+                                        qMax(1., QLineF(c, press).length()),
+                                    1.);
+            else {
+                pose.x = qBound(0., startPose.x + d.x() / area().width(), 1.);
+                pose.y = qBound(0., startPose.y + d.y() / area().height(), 1.);
+            }
+            redraw();
+            return;
+        }
         if (!editing)
             return;
         if (vertex >= 0 && vertex < portal.mask.size()) {
@@ -293,6 +361,12 @@ class Canvas : public QWidget {
         redraw();
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
+        if (dragging && e->button() == Qt::LeftButton) {
+            dragging = false;
+            if (startPose.x != pose.x || startPose.y != pose.y || startPose.scale != pose.scale)
+                place(layer, pose);
+            return;
+        }
         vertex = -1;
         if (editing && e->button() == Qt::LeftButton &&
             (portal.x != original.x || portal.y != original.y || portal.r != original.r ||
@@ -333,6 +407,10 @@ class Ribbon : public QWidget {
     double pos = 0;
     QList<VideoLayer> clips;
     std::function<void(int, int)> transition;
+    std::function<void(int, int, int)> retimeKey;
+    std::function<void(int, int)> selectLayer;
+    int movingKey = -1;
+    QList<QImage> posters;
     bool videoDrag = false;
     int videoTop = 53;
     std::function<void(int, int, int, int)> moveClip;
@@ -383,15 +461,33 @@ class Ribbon : public QWidget {
         setAccessibleName("Route timing and media tracks");
         setToolTip("Drop an MP4 or WebM here. Double-click a video lane to edit. Drag clips and "
                    "captions to move. Drag either end to trim. Hold Shift to snap to a "
-                   "scene boundary or playhead. Drag a gold tab to adjust both transitions.");
+                   "scene boundary or playhead. Drag gold tabs for transitions. Click a strip to "
+                   "position a layer. Drag green diamonds to retime keys.");
     }
     void mousePressEvent(QMouseEvent *e) override {
         videoDrag = false;
+        movingKey = -1;
         int i = lane(e->position().y());
         if (e->button() == Qt::LeftButton && i >= 0 && i < clips.size()) {
             const auto &v = clips[i];
             double x = e->position().x(), a = double(v.first) * width() / total,
                    b = double(v.last) * width() / total;
+            if (e->position().y() - videoTop - i * 20 >= 10) {
+                double nearest = 6;
+                for (int j = 0; j < v.motion.size(); ++j) {
+                    double px = (v.first + (v.last - v.first - 1) * v.motion[j].percent / 100.) *
+                                width() / total;
+                    if (qAbs(px - x) < nearest) {
+                        movingKey = j;
+                        nearest = qAbs(px - x);
+                    }
+                }
+                if (movingKey >= 0) {
+                    drag = i;
+                    videoDrag = true;
+                    return;
+                }
+            }
             if (x >= a - 2 && x <= b + 2) {
                 drag = i;
                 videoDrag = true;
@@ -429,6 +525,20 @@ class Ribbon : public QWidget {
     }
     void mouseMoveEvent(QMouseEvent *e) override {
         if (drag >= 0 && drag < (videoDrag ? clips.size() : titles.size())) {
+            if (videoDrag && movingKey >= 0) {
+                auto &v = clips[drag];
+                auto &keys = v.motion;
+                if (v.last - v.first > 1) {
+                    int t = qRound(100 * (e->position().x() * total / width() - v.first) /
+                                   (v.last - v.first - 1));
+                    keys[movingKey].percent =
+                        qBound(movingKey ? keys[movingKey - 1].percent + 1 : 1, t,
+                               movingKey + 1 < keys.size() ? keys[movingKey + 1].percent - 1 : 100);
+                    setToolTip(QString("Key %1%").arg(keys[movingKey].percent));
+                    update();
+                }
+                return;
+            }
             int first = qRound(original.first * total), last = qRound(original.second * total);
             if (videoDrag && qAbs(handle) == 2) {
                 int cursor = qRound(e->position().x() * total / qMax(1, width()));
@@ -481,6 +591,12 @@ class Ribbon : public QWidget {
         if (videoDrag) {
             videoDrag = false;
             if (i < clips.size() && moveClip) {
+                if (movingKey >= 0) {
+                    int j = movingKey;
+                    movingKey = -1;
+                    retimeKey(i, j, clips[i].motion[j].percent);
+                    return;
+                }
                 if (qAbs(handle) == 2 && transition) {
                     transition(i, clips[i].transitionFrames);
                     update();
@@ -489,6 +605,8 @@ class Ribbon : public QWidget {
                 int first = clips[i].first, last = clips[i].last;
                 if (first != qRound(original.first * total) || last != qRound(original.second * total))
                     moveClip(i, first, last, handle);
+                else if (!handle)
+                    selectLayer(i, -1);
             }
         } else if (i < titles.size() && titles[i] != original && retime)
             retime(i, qRound(titles[i].first * total), qRound(titles[i].second * total));
@@ -563,13 +681,24 @@ class Ribbon : public QWidget {
                 for (int edge : {band.left() + 1, band.right() - 2})
                     p.fillRect(edge, bottom + 3, 2, 12, QColor("#b6eaff"));
             }
+            int inset = 5;
+            if (band.width() > 85 && !posters.value(i).isNull()) {
+                auto img = posters.at(i);
+                QRect dest(band.left() + 5, bottom + 1, 32, 16);
+                p.fillRect(dest, QColor("#111923"));
+                auto sz = img.size().scaled(dest.size(), Qt::KeepAspectRatio);
+                QRect thumb(QPoint(), sz);
+                thumb.moveCenter(dest.center());
+                p.drawImage(thumb, img);
+                inset = 42;
+            }
             p.setPen(QColor("#d5f0ff"));
             p.drawText(
-                band.adjusted(5, 0, -3, 0), Qt::AlignVCenter,
+                band.adjusted(inset, 0, -3, 0), Qt::AlignVCenter,
                 fontMetrics().elidedText(QString("V%1   %2   %3")
                                              .arg(i + 1)
                                              .arg(video.effect, QFileInfo(video.file).fileName()),
-                                         Qt::ElideMiddle, qMax(0, band.width() - 10)));
+                                         Qt::ElideMiddle, qMax(0, band.width() - inset - 5)));
             if (video.transitionFrames) {
                 int fade = qRound(double(video.transitionFrames) * width() / total);
                 for (int x : {band.left() + fade, band.right() + 1 - fade})
@@ -757,6 +886,8 @@ class Editor : public QMainWindow {
         play->setText("Play");
     }
     void request() {
+        if (canvas->layer >= 0 && (edit || elapsed.isValid() || timeline->value() != selectedFrame))
+            canvas->deselect();
         needsFrame = true;
         version++;
         canvas->editing = edit && row() >= 0 && (row() + 1 < steps().size() || project.mode == "Loop");
@@ -801,6 +932,81 @@ class Editor : public QMainWindow {
         dirty = true;
         edit = true;
         refresh(row());
+    }
+    int selectedFrame = -1;
+    QCache<QString, QImage> posterCache{24};
+    QSet<QString> loading;
+    QStringList posterIds;
+    void videoPosters() {
+        ribbon->posters = QList<QImage>(project.clips.size());
+        posterIds.clear();
+        for (int i = 0; i < project.clips.size(); ++i) {
+            auto v = project.clips[i];
+            QFileInfo src(v.file);
+            QString id = QString::fromUtf8(
+                QJsonDocument(Arr{v.file, v.hash, v.trim,
+                                  double(src.lastModified().toMSecsSinceEpoch()), double(src.size())})
+                    .toJson(QJsonDocument::Compact));
+            posterIds.append(id);
+            if (auto hit = posterCache.object(id)) {
+                ribbon->posters[i] = *hit;
+                continue;
+            }
+            if (loading.contains(id))
+                continue;
+            loading.insert(id);
+            assets.start([this, id, v, fps = project.fps]() mutable {
+                QImage img;
+                try {
+                    v.last = v.first + 1;
+                    v.scale = 1;
+                    VideoReader reader;
+                    img = reader.read(v, fps, 0, {128, 72}, false);
+                } catch (const std::exception &) {
+                }
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, id, img] {
+                        loading.remove(id);
+                        if (img.isNull())
+                            return;
+                        posterCache.insert(id, new QImage(img));
+                        for (int i = 0; i < posterIds.size(); ++i)
+                            if (posterIds[i] == id)
+                                ribbon->posters[i] = img;
+                        ribbon->update();
+                    },
+                    Qt::QueuedConnection);
+            });
+        }
+    }
+    void selectVideo(int i, int j) {
+        const auto &v = project.clips.at(i);
+        int span = v.last - v.first - 1;
+        int frame = j >= 0                        ? v.first + qRound(span * v.motion[j].percent / 100.)
+                    : v.active(timeline->value()) ? timeline->value()
+                                                  : v.first + span / 2;
+        seek(frame);
+        auto size = ribbon->posters.value(i).size();
+        if (size.isEmpty()) {
+            try {
+                size = probeVideo(v.file).size;
+            } catch (const std::exception &) {
+                note("Cannot read video size.");
+                return;
+            }
+        }
+        selectedFrame = frame;
+        auto pose = j >= 0 ? v.motion[j] : v.at(frame);
+        if (j < 0)
+            pose.percent = v.motion.empty() ? 0 : qRound(100. * (frame - v.first) / qMax(1, span));
+        canvas->media = size;
+        canvas->pose = pose;
+        canvas->layer = i;
+        canvas->setFocus();
+        canvas->redraw();
+        note("Drag the outline to move or a corner to resize. Animated clips record a key. Esc clears "
+             "selection.");
     }
     void thumbs() {
         if (row() < 0 || syncing)
@@ -980,7 +1186,9 @@ class Editor : public QMainWindow {
         ribbon->markers.clear();
         ribbon->drag = -1;
         ribbon->total = project.count();
+        canvas->deselect();
         ribbon->clips = project.clips;
+        videoPosters();
         ribbon->videoDrag = false;
         ribbon->fps = project.fps;
         ribbon->videoTop = project.audio.file.isEmpty() ? 53 : 92;
@@ -1968,7 +2176,7 @@ class Editor : public QMainWindow {
         return project.json() == after;
     }
     bool gallerySmoke(const QString &shot) { return !shot.isEmpty() && gallery(shot); }
-    bool layersSmoke() {
+    bool layersSmoke(QString shot) {
         if (project.clips.size() != 2)
             return false;
         auto initial = project.json();
@@ -2019,6 +2227,58 @@ class Editor : public QMainWindow {
             history(true);
         }
         magnify->setCurrentIndex(0);
+        QElapsedTimer wait;
+        wait.start();
+        auto ready = [&] {
+            while (wait.elapsed() < 15000) {
+                if (!needsFrame && !rendering && !ribbon->posters.value(0).isNull() &&
+                    !ribbon->posters.value(1).isNull())
+                    return true;
+                QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 20);
+                QThread::msleep(10);
+            }
+            return false;
+        };
+        if (!ready())
+            return false;
+        for (int i = 0; i < 2; ++i) {
+            auto clip = project.clips[i];
+            if (clip.motion.empty())
+                continue;
+            int old = clip.motion.first().percent;
+            int target = old > 10 ? old - 10 : old + 1;
+            double unit = double(ribbon->width()) / project.count();
+            auto pixel = [&](int t) {
+                return unit * (clip.first + (clip.last - clip.first - 1) * t / 100.);
+            };
+            drag(pixel(old), pixel(target), i * 20 + 15);
+            if (canvas->layer != i || project.clips[i].motion.first().percent != target)
+                return false;
+            if (!shot.isEmpty() && (!ready() || QFileInfo::exists(shot) || !grab().save(shot)))
+                return false;
+            auto gesture = [&](QPointF a, QPointF b) {
+                auto send = [&](QEvent::Type type, QPointF pt, Qt::MouseButton button,
+                                Qt::MouseButtons buttons) {
+                    QMouseEvent e(type, pt, canvas->mapToGlobal(pt), button, buttons, Qt::NoModifier);
+                    QCoreApplication::sendEvent(canvas, &e);
+                };
+                send(QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+                send(QEvent::MouseMove, b, Qt::NoButton, Qt::LeftButton);
+                send(QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
+            };
+            auto center = canvas->videoBox().center();
+            gesture(center, center + QPointF(12, 0));
+            if (project.clips[i].motion.first().x <= clip.motion.first().x)
+                return false;
+            auto corner = canvas->videoBox().bottomRight();
+            gesture(corner, corner + QPointF(10, 10));
+            if (project.clips[i].motion.first().scale <= clip.motion.first().scale)
+                return false;
+            history(true);
+            history(true);
+            history(true);
+            break;
+        }
         return project.json() == initial;
     }
     bool motionSmoke(QString shot) {
@@ -2811,6 +3071,39 @@ class Editor : public QMainWindow {
         auto trackbar = new QHBoxLayout;
         layout->addLayout(trackbar);
         trackbar->addWidget(heading("  TRACKS   "));
+        ribbon->selectLayer = [this](int i, int j) { selectVideo(i, j); };
+        ribbon->retimeKey = [this](int i, int j, int t) {
+            if (project.clips[i].motion[j].percent != t)
+                change([&] {
+                    project.clips[i].motion[j].percent = t;
+                    project.validate();
+                });
+            selectVideo(i, j);
+        };
+        canvas->place = [this](int i, VideoKey pose) {
+            int j = -1;
+            change([&] {
+                auto &v = project.clips[i];
+                if (pose.percent == 0) {
+                    v.x = pose.x;
+                    v.y = pose.y;
+                    v.scale = pose.scale;
+                } else {
+                    j = 0;
+                    while (j < v.motion.size() && v.motion[j].percent < pose.percent)
+                        ++j;
+                    if (j < v.motion.size() && v.motion[j].percent == pose.percent) {
+                        auto &k = v.motion[j];
+                        k.x = pose.x;
+                        k.y = pose.y;
+                        k.scale = pose.scale;
+                    } else
+                        v.motion.insert(j, pose);
+                }
+                project.validate();
+            });
+            selectVideo(i, j);
+        };
         ribbon->editClip = [this](int index) {
             stop();
             auto draft = project;
@@ -3147,7 +3440,7 @@ int main(int argc, char **argv) {
     if (app.arguments().value(2) == "--layers-test" || app.arguments().value(2) == "--gallery-test")
         QTimer::singleShot(500, &editor, [&] {
             bool result = app.arguments().value(2) == "--layers-test"
-                              ? editor.layersSmoke()
+                              ? editor.layersSmoke(app.arguments().value(3))
                               : editor.gallerySmoke(app.arguments().value(3));
             app.exit(result ? 0 : 1);
         });

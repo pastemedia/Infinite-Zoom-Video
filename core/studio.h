@@ -40,8 +40,10 @@ struct Audio {
     double trim = 0, delay = 0, gain = 0, fade = 0;
 };
 struct VideoKey {
+    static QStringList curves() { return {"Smooth", "Linear", "Ease in", "Ease out", "Hold"}; }
     int percent;
     double x, y, scale, opacity;
+    QString curve = "Smooth";
 };
 struct VideoLayer {
     QString file, hash;
@@ -56,7 +58,14 @@ struct VideoLayer {
         for (auto b : motion) {
             if (t <= b.percent) {
                 double u = qBound(0., (t - a.percent) / (b.percent - a.percent), 1.);
-                u *= u * (3 - 2 * u);
+                if (b.curve == "Smooth")
+                    u *= u * (3 - 2 * u);
+                else if (b.curve == "Ease in")
+                    u *= u;
+                else if (b.curve == "Ease out")
+                    u *= 2 - u;
+                else if (b.curve == "Hold")
+                    u = u >= 1 ? 1 : 0;
                 auto mix = [u](double l, double r) { return l + (r - l) * u; };
                 return {qRound(t), mix(a.x, b.x), mix(a.y, b.y), mix(a.scale, b.scale),
                         mix(a.opacity, b.opacity)};

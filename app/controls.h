@@ -422,10 +422,11 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
         QDialog d(&dialog);
         d.setWindowTitle("Video keyframes");
         auto layout = new QVBoxLayout(&d);
-        layout->addWidget(new QLabel(
-            "The layer settings define 0%. Motion eases between keys and holds after the last key."));
-        auto table = new QTableWidget(0, 5);
-        table->setHorizontalHeaderLabels({"Time %", "Center X %", "Center Y %", "Fit %", "Opacity %"});
+        layout->addWidget(
+            new QLabel("Layer settings define 0%. Each curve controls how the clip reaches that key."));
+        auto table = new QTableWidget(0, 6);
+        table->setHorizontalHeaderLabels(
+            {"Time %", "Center X %", "Center Y %", "Fit %", "Opacity %", "Curve"});
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         table->verticalHeader()->setDefaultSectionSize(38);
         layout->addWidget(table);
@@ -437,6 +438,10 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
             table->setCellWidget(r, 2, number(k.y * 100, 0, 100));
             table->setCellWidget(r, 3, number(k.scale * 100, 5, 100));
             table->setCellWidget(r, 4, number(k.opacity * 100, 0, 100));
+            auto curve = new QComboBox;
+            curve->addItems(VideoKey::curves());
+            curve->setCurrentText(k.curve);
+            table->setCellWidget(r, 5, curve);
             table->setCurrentCell(r, 0);
             table->scrollToBottom();
         };
@@ -476,13 +481,14 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
                     return;
                 }
                 keys.insert(at, {at, value(r, 1) / 100, value(r, 2) / 100, value(r, 3) / 100,
-                                 value(r, 4) / 100});
+                                 value(r, 4) / 100,
+                                 static_cast<QComboBox *>(table->cellWidget(r, 5))->currentText()});
             }
             v.motion = keys.values();
             labelMotion();
             d.accept();
         });
-        d.resize(690, 370);
+        d.resize(780, 370);
         d.exec();
     });
     auto effect = new QComboBox;

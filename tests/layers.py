@@ -94,5 +94,28 @@ with tempfile.TemporaryDirectory() as temp:
     for keys in [[key, key], [dict(key, percent=0)], [dict(key, scale=0)], [dict(key, x=2)], []]:
         save([dict(moving, motion=keys)])
         run('validate', '--project', folder, code=2)
+    def with_curve(name):
+        return dict(moving, motion=[dict(key, curve=name)])
+
+    save([with_curve('Hold')])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 10
+    save([with_curve('Unknown')])
+    run('validate', '--project', folder, code=2)
+    samples = {animated[6]}
+    for name in ['Linear', 'Ease in', 'Ease out', 'Hold']:
+        save([clips[0], with_curve(name)])
+        frames = sequence(name.replace(' ', ''))
+        assert frames[0] == blue[0] and frames[-1] == red[-1]
+        if name == 'Hold':
+            assert frames[6] == blue[6]
+        samples.add(frames[6])
+    assert len(samples) == 5
+    run(folder, '--layers-test', '-platform', 'offscreen')
+    run('package', '--project', folder, '--out', root / 'curve.ozmp')
+    run('unpack', '--project', root / 'curve.ozmp', '--out', root / 'curve.ozm')
+    reopened = json.loads(run('inspect', '--project', root / 'curve.ozm'))
+    assert reopened['schemaVersion'] == 10 and reopened['clips'][1]['motion'][0]['curve'] == 'Hold'
+    print('PASS: easing, posters, key dragging, canvas move and resize, undo')
     print('PASS: video keyframes, timeline zoom and transition handles')
     print('PASS: order, four transitions, four layers, deduplication, file drop, trim, move, undo and gallery')
