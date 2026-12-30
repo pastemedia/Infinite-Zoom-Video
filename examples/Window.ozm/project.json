@@ -1,0 +1,67 @@
+{
+  "schemaVersion": 3,
+  "id": "Window",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "seconds": 5,
+  "mode": "Forward",
+  "active": "main",
+  "routes": {
+    "main": [
+      {
+        "scene": "Window",
+        "x": 0.24,
+        "y": 0.22,
+        "scale": 0.49,
+        "transition": "Hard",
+        "keys": [],
+        "quad": [
+          [
+            0.24,
+            0.18
+          ],
+          [
+            0.73,
+            0.22
+          ],
+          [
+            0.76,
+            0.78
+          ],
+          [
+            0.21,
+            0.81
+          ]
+        ],
+        "seamStops": [
+          0.68,
+          0.5,
+          0.36
+        ]
+      },
+      {
+        "scene": "Harbor",
+        "x": 0.24,
+        "y": 0.22,
+        "scale": 0.49,
+        "transition": "Hard",
+        "keys": []
+      }
+    ]
+  },
+  "audio": {},
+  "captions": [],
+  "scenes": [
+    {
+      "id": "Window",
+      "uri": "Window.svg",
+      "sha256": "92b1ed0b5595a07d757f37fa3277f89dce2914aa6e89857449b710a4a9318e83"
+    },
+    {
+      "id": "Harbor",
+      "uri": "Harbor.svg",
+      "sha256": "8cc9dcd098eb89454a82606461bca35e214762c1526eaafe5d509714253b4599"
+    }
+  ]
+}

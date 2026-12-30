@@ -12,7 +12,7 @@ struct PortalPair {
     Alignment result;
     QString error;
 };
-inline PortalPair analyzePair(Project p, int index, const std::atomic_bool &cancel) {
+inline PortalPair analyzePair(Project p, int index, const std::atomic_bool &cancel, bool match = true) {
     PortalPair pair;
     try {
         auto size = QSize(p.w, p.h).scaled(1280, 1280, Qt::KeepAspectRatio);
@@ -21,7 +21,8 @@ inline PortalPair analyzePair(Project p, int index, const std::atomic_bool &canc
         if (cancel)
             return pair;
         pair.child = ImagePipe::frame(isolatedScene(p, next), 0, size);
-        pair.result = matchPortal(pair.parent, pair.child, cancel);
+        if (match)
+            pair.result = matchPortal(pair.parent, pair.child, cancel);
     } catch (const std::exception &e) {
         pair.error = QString::fromUtf8(e.what());
     }
@@ -100,6 +101,8 @@ inline std::optional<Step> reviewPortal(QWidget *owner, Project p, int index, co
         step.x = x->value() / 100;
         step.y = y->value() / 100;
         step.r = scale->value() / 100;
+        if (step.x != before.x || step.y != before.y || step.r != before.r)
+            step.seam = {};
         step.transition = blend->currentText();
         step.feather = feather->value();
         return step;

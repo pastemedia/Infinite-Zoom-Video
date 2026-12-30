@@ -350,6 +350,58 @@ static double linear(int v) {
     }();
     return values[v];
 }
+std::array<double, 3> seamCorrection(const QImage &parent, const QImage &child, const Step &step) {
+    check(!parent.isNull() && !child.isNull(), "Need both images to match color");
+    if (!step.quad.isEmpty())
+        validateQuad(step.quad);
+    auto map = placement(step, {1, 1});
+    std::array<std::vector<double>, 3> samples;
+    auto read = [](const QImage &im, QPointF pt) {
+        const int x = qBound(0, int(pt.x() * im.width()), im.width() - 1);
+        const int y = qBound(0, int(pt.y() * im.height()), im.height() - 1);
+        QRgb c = im.pixel(x, y);
+        return std::array<int, 3>{qRed(c), qGreen(c), qBlue(c)};
+    };
+    // Sample just inside the aperture, excluding clipped shadows and highlights.
+    for (int y = 0; y < 64; y++)
+        for (int x = 0; x < 64; x++) {
+            QPointF pt((x + .5) / 64, (y + .5) / 64);
+            if (step.mask.empty()) {
+                if (std::min({x, y, 63 - x, 63 - y}) >= 8)
+                    continue;
+            } else {
+                if (!step.mask.containsPoint(pt, Qt::OddEvenFill))
+                    continue;
+                bool edge = false;
+                for (auto offset :
+                     {QPointF(.09, 0), QPointF(-.09, 0), QPointF(0, .09), QPointF(0, -.09)})
+                    if (!step.mask.containsPoint(pt + offset, Qt::OddEvenFill))
+                        edge = true;
+                if (!edge)
+                    continue;
+            }
+            auto a = read(parent, map.map(pt)), b = read(child, pt);
+            for (int i = 0; i < 3; i++)
+                if (qMin(a[i], b[i]) > 12 && qMax(a[i], b[i]) < 245)
+                    samples[i].push_back(std::log2(linear(a[i]) / linear(b[i])));
+        }
+    std::array<double, 3> result{};
+    int usable = 0;
+    for (int i = 0; i < 3; i++) {
+        auto &v = samples[i];
+        if (v.size() < 48)
+            continue;
+        std::sort(v.begin(), v.end());
+        if (v[v.size() * 3 / 4] - v[v.size() / 4] > 1.25)
+            continue;
+        ++usable;
+        auto median = v[v.size() / 2];
+        result[i] = std::abs(median) < .015 ? 0 : qBound(-.75, median, .75);
+    }
+    check(usable >= 2,
+          "Insufficient consistent edge colors. Check the point pairs or keep original colors.");
+    return result;
+}
 static int encoded(double v) {
     static const auto values = []() {
         std::array<int, 65536> a{};
@@ -459,16 +511,25 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
                 }
             }
         }
-        if (scene.exposure || scene.warmth) {
-            double gain = std::exp2(scene.exposure);
+        std::array<double, 3> stops{};
+        if (depth > 0) {
+            stops = steps[(i + steps.size() - 1) % steps.size()].seam;
+            if (depth == 1)
+                for (auto &v : stops)
+                    v *= 1 - u * u * (3 - 2 * u);
+        }
+        if (scene.exposure || scene.warmth || stops != std::array<double, 3>{}) {
+            const double red = std::exp2(scene.exposure + stops[0]) * (1 + scene.warmth * .35);
+            const double green = std::exp2(scene.exposure + stops[1]);
+            const double blue = std::exp2(scene.exposure + stops[2]) * (1 - scene.warmth * .35);
             for (int y = region.top(); y <= region.bottom(); ++y) {
                 auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
                 for (int x = region.left(); x <= region.right(); ++x)
                     if (clip.contains(QPointF(x + .5, y + .5))) {
                         auto c = line[x];
-                        line[x] = qRgb(encoded(linear(qRed(c)) * gain * (1 + scene.warmth * .35)),
-                                       encoded(linear(qGreen(c)) * gain),
-                                       encoded(linear(qBlue(c)) * gain * (1 - scene.warmth * .35)));
+                        line[x] =
+                            qRgb(encoded(linear(qRed(c)) * red), encoded(linear(qGreen(c)) * green),
+                                 encoded(linear(qBlue(c)) * blue));
                     }
             }
         }

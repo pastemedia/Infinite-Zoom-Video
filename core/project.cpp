@@ -31,6 +31,7 @@ Obj Project::json(QString root) const {
                      {"warmth", s.warmth},
                      {"overlays", layers}});
     }
+    bool extended = false;
     for (auto i = routes.begin(); i != routes.end(); ++i) {
         Arr list;
         for (auto &p : i.value()) {
@@ -40,19 +41,31 @@ Obj Project::json(QString root) const {
             Arr keys;
             for (auto &k : p.keys)
                 keys.append(Arr{k.at, k.dx, k.dy, k.stops, k.angle});
-            list.append(Obj{{"keys", keys},
-                            {"scene", p.scene},
-                            {"x", p.x},
-                            {"y", p.y},
-                            {"scale", p.r},
-                            {"weight", p.weight},
-                            {"hold", p.hold},
-                            {"panX", p.panX},
-                            {"panY", p.panY},
-                            {"rotation", p.rotation},
-                            {"transition", p.transition},
-                            {"feather", p.feather},
-                            {"mask", m}});
+            Obj item{{"keys", keys},
+                     {"scene", p.scene},
+                     {"x", p.x},
+                     {"y", p.y},
+                     {"scale", p.r},
+                     {"weight", p.weight},
+                     {"hold", p.hold},
+                     {"panX", p.panX},
+                     {"panY", p.panY},
+                     {"rotation", p.rotation},
+                     {"transition", p.transition},
+                     {"feather", p.feather},
+                     {"mask", m}};
+            if (!p.quad.isEmpty()) {
+                Arr points;
+                for (auto pt : p.quad)
+                    points.append(Arr{pt.x(), pt.y()});
+                item["quad"] = points;
+                extended = true;
+            }
+            if (p.seam != std::array<double, 3>{}) {
+                item["seamStops"] = Arr{p.seam[0], p.seam[1], p.seam[2]};
+                extended = true;
+            }
+            list.append(item);
         }
         rs[i.key()] = list;
     }
@@ -64,9 +77,18 @@ Obj Project::json(QString root) const {
     if (!audio.file.isEmpty())
         sound = {{"uri", ref(audio.file)}, {"sha256", audio.hash}, {"trim", audio.trim},
                  {"delay", audio.delay},   {"gain", audio.gain},   {"fade", audio.fade}};
-    return {{"schemaVersion", 2}, {"captions", titles}, {"audio", sound}, {"id", id},
-            {"width", w},         {"height", h},        {"fps", fps},     {"seconds", seconds},
-            {"active", active},   {"mode", mode},       {"scenes", a},    {"routes", rs}};
+    return {{"schemaVersion", extended ? 3 : 2},
+            {"captions", titles},
+            {"audio", sound},
+            {"id", id},
+            {"width", w},
+            {"height", h},
+            {"fps", fps},
+            {"seconds", seconds},
+            {"active", active},
+            {"mode", mode},
+            {"scenes", a},
+            {"routes", rs}};
 }
 void Project::validate() const {
     check(!id.isEmpty() && w >= 64 && w <= 3840 && h >= 64 && h <= 3840 && w * h <= 8294400 &&
@@ -101,6 +123,10 @@ void Project::validate() const {
                       p.feather >= 0 && p.feather <= 256 &&
                       QStringList{"Hard", "Feather", "Dissolve"}.contains(p.transition),
                   "Invalid transition");
+            if (!p.quad.isEmpty())
+                validateQuad(p.quad);
+            for (double stop : p.seam)
+                check(std::isfinite(stop) && std::abs(stop) <= .75, "Invalid seam gain");
             check(p.mask.empty() ||
                       (p.mask.size() >= 3 && p.mask.size() <= 64 && p.mask.boundingRect().isValid() &&
                        p.mask.containsPoint({.5, .5}, Qt::OddEvenFill)),
@@ -138,10 +164,10 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema == 1 || schema == 2, "Unsupported project format");
+    check(schema >= 1 && schema <= 3, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
-    if (schema == 2)
-        check(o["captions"].isArray() && o["audio"].isObject(), "Malformed version 2 project");
+    if (schema >= 2)
+        check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
     Project p;
     p.routes.clear();
     p.id = o["id"].toString();
@@ -196,13 +222,31 @@ Project Project::parse(const Obj &o, QDir d) {
             t.rotation = v["rotation"].toDouble();
             t.panX = v["panX"].toDouble();
             t.panY = v["panY"].toDouble();
+            if (v.contains("quad")) {
+                auto q = v["quad"].toArray();
+                check(schema == 3 && q.size() == 4, "Invalid perspective data");
+                for (auto pt : q) {
+                    auto xy = pt.toArray();
+                    check(xy.size() == 2 && xy[0].isDouble() && xy[1].isDouble(),
+                          "Invalid portal point");
+                    t.quad << QPointF(xy[0].toDouble(), xy[1].toDouble());
+                }
+            }
+            if (v.contains("seamStops")) {
+                auto gains = v["seamStops"].toArray();
+                check(schema == 3 && gains.size() == 3, "Invalid seam data");
+                for (int i = 0; i < 3; i++) {
+                    check(gains[i].isDouble(), "Invalid seam value");
+                    t.seam[i] = gains[i].toDouble();
+                }
+            }
             t.feather = v["feather"].toDouble();
             t.transition = v["transition"].toString();
             for (auto point : v["mask"].toArray()) {
                 auto a = point.toArray();
                 t.mask << QPointF(a.at(0).toDouble(-1), a.at(1).toDouble(-1));
             }
-            if (schema == 2)
+            if (schema >= 2)
                 check(v["keys"].isArray(), "Missing key array");
             for (auto entry : v["keys"].toArray()) {
                 auto a = entry.toArray();
@@ -229,6 +273,10 @@ void Project::save(QString dir) const {
         if (QJsonDocument::fromJson(old).object()["schemaVersion"].toInt() == 1 &&
             !QFile::exists(path + ".v1.bak"))
             writeFile(path + ".v1.bak", old);
+        if (QJsonDocument::fromJson(old).object()["schemaVersion"].toInt() == 2 &&
+            QJsonDocument::fromJson(bytes).object()["schemaVersion"].toInt() == 3 &&
+            !QFile::exists(path + ".v2.bak"))
+            writeFile(path + ".v2.bak", old);
         writeFile(path + ".bak", old);
     }
     writeFile(path, bytes);

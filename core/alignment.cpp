@@ -19,6 +19,8 @@ Project isolatedScene(const Project &source, int index) {
 Step Alignment::placement(const Step &before) const {
     check(accepted, "No reliable alignment");
     Step result = before;
+    result.quad.clear();
+    result.seam = {};
     result.x = x;
     result.y = y;
     result.r = scale;

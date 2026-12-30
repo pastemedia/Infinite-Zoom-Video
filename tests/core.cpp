@@ -107,11 +107,94 @@ static void alignmentTests() {
     cancel = true;
     check(!matchPortal(parent, parent, cancel).accepted, "Cancel alignment");
 }
+static void perspectiveTests(const QTemporaryDir &d) {
+    auto p = Project::read("examples/Canal.ozm");
+    auto folder = d.filePath("upgrade.ozm");
+    p.save(folder);
+    auto bytes = readFile(folder + "/project.json");
+    check(p.json()["schemaVersion"].toInt() == 2, "rectangle compatibility");
+    auto &s = p.steps()[0];
+    s.quad = {{.24, .18}, {.73, .22}, {.76, .78}, {.21, .81}};
+    QPolygonF interior{{.13, .12}, {.85, .15}, {.84, .88}, {.14, .87}};
+    auto target = placement(s, {1, 1}).map(interior);
+    auto result = solvePortal(interior, target);
+    for (int j = 0; j < 4; j++)
+        check(QLineF(result[j], s.quad[j]).length() < 1e-8, "landmark solution");
+    fails([&] {
+        auto bad = target;
+        bad[3] = bad[0];
+        solvePortal(interior, bad);
+    });
+    fails([&] {
+        auto bad = target;
+        bad.swapItemsAt(1, 2);
+        validateQuad(bad);
+    });
+    fails([&] {
+        auto bad = target;
+        bad[1].setX(1.2);
+        validateQuad(bad);
+    });
+    fails([&] { validateQuad({{.46, .15}, {.54, .15}, {.96, .82}, {.04, .82}}); });
+    for (QSize size : {QSize(1920, 1080), QSize(1080, 1920)}) {
+        for (int k = 0; k <= 100; k++) {
+            auto tr = placement(s, size) * camera(s, size, k / 100.);
+            for (auto v : QPolygonF(QRectF(0, 0, size.width(), size.height()))) {
+                auto pt = tr.map(v);
+                check(std::isfinite(pt.x()) && std::isfinite(pt.y()), "finite perspective");
+                if (k == 100)
+                    check(QLineF(pt, v).length() < .1, "perspective handoff");
+            }
+        }
+    }
+    QImage parent(320, 180, QImage::Format_RGB32), child = parent;
+    parent.fill(qRgb(128, 139, 148));
+    child.fill(qRgb(110, 120, 130));
+    QImage black = parent;
+    black.fill(Qt::black);
+    fails([&] { seamCorrection(black, child, s); });
+    QImage inconsistent = parent;
+    {
+        QPainter paint(&inconsistent);
+        paint.fillRect(0, 0, 160, 180, QColor(40, 40, 40));
+    }
+    fails([&] { seamCorrection(inconsistent, child, s); });
+    s.seam = seamCorrection(parent, child, s);
+    p.save(folder);
+    check(readFile(folder + "/project.json.v2.bak") == bytes &&
+              Project::read(folder).json() == p.json() && p.json()["schemaVersion"].toInt() == 3,
+          "perspective upgrade");
+    auto z = d.filePath("perspective.ozmp"), out = d.filePath("perspective.ozm");
+    bundle(p, z);
+    unpack(z, out);
+    auto copy = Project::read(out);
+    check(copy.steps()[0].quad == s.quad && copy.steps()[0].seam == s.seam, "portable perspective");
+    auto bad = p.json();
+    bad["schemaVersion"] = 2;
+    fails([&] { Project::parse(bad, QDir::current()); });
+    for (int j = 0; j < 2; j++) {
+        auto &scene = p.scenes[p.steps()[j].scene];
+        scene.file = d.filePath(QString("sample%1.png").arg(j));
+        check((j ? child : parent).save(scene.file), "seam fixture");
+        scene.hash = digest(scene.file);
+    }
+    Renderer renderer;
+    auto first = renderer.frame(p, Route(p), 0, parent.size());
+    auto last = renderer.frame(p, Route(p), p.count() - 1, parent.size());
+    auto c = first.pixelColor(160, 90);
+    check(qAbs(c.red() - 128) <= 2 && qAbs(c.green() - 139) <= 2 && qAbs(c.blue() - 148) <= 2 &&
+              first.pixel(10, 10) == parent.pixel(10, 10),
+          "linear correction and clip");
+    check(qAbs(last.pixelColor(160, 90).red() - 110) <= 1, "release gain");
+    s.seam[1] = .76;
+    fails([&] { p.validate(); });
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QTemporaryDir d;
         check(d.isValid(), "temp");
+        perspectiveTests(d);
         alignmentTests();
         audioTests(d.filePath("preview.wav"));
         auto p = Project::read("examples/Journey.ozm");

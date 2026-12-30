@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.3.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.3.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and four demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.4.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.4.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.3.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-1.4.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -30,6 +30,15 @@ Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift
 4. Choose **Apply portal** to commit the placement and blend together. **Ctrl+Z** restores the previous settings. Cancel leaves the project unchanged. Play the entire journey to check both ends of the move.
 
 The matcher searches for the next scene as an upright crop approximately 8–95% of the current canvas. It uses the current fit, overlays and color adjustments. Choose manual placement when the images have little in common, repeat the same pattern, or require rotation or perspective. Correlation measures visual similarity. It cannot establish that the location is the one you intended.
+
+## Fit a tilted opening
+
+1. Choose **Open demo → Window** and select the first scene. Press **Ctrl+Shift+P** or choose **Perspective and edge colors** in the inspector.
+2. Leave the child pins at its corners and drag the parent pins to outline the opening. To align shared landmarks instead, drag each numbered pair onto the same detail in both views. Keep the points clockwise, starting at the upper left. The full child must fit inside the parent.
+3. Toggle **Match edge colors** on to estimate a correction. Adjust its strength, choose a time and click **Preview** to check the isolated pair. For an existing correction, toggle off and on to recalculate after artwork changes. If the border has inconsistent colors, leave matching off and use a feathered blend.
+4. **OK** applies the change in one undo step. **Restore** reloads the settings from when the dialog opened. **Use rectangle** clears corners and color correction and returns to the previous rectangular placement. Use this to resume editing the cyan rectangle or automatic crop matching.
+
+The editor supports moderate, upright perspective. It stores the solved corners and applied RGB gains. Reopening starts with pins at the solved corners. Source images stay intact. Projects using these features require version 1.4 or later. The first upgrade from schema 2 saves a copy of the earlier manifest in `project.json.v2.bak`.
 
 ## Preview narration
 

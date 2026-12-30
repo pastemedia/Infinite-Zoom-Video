@@ -1,5 +1,72 @@
 #include "studio.h"
 namespace oz {
+QPolygonF corners(const Step &s) {
+    if (!s.quad.isEmpty())
+        return s.quad;
+    return {{s.x, s.y}, {s.x + s.r, s.y}, {s.x + s.r, s.y + s.r}, {s.x, s.y + s.r}};
+}
+static const QPolygonF unit{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+static double area(const QPolygonF &q) {
+    double a = 0;
+    for (int i = 0; i < 4; ++i) {
+        auto v = q[i], w = q[(i + 1) % 4];
+        a += v.x() * w.y() - w.x() * v.y();
+    }
+    return a / 2;
+}
+static void convex(const QPolygonF &q) {
+    check(q.size() == 4, "Four points are required");
+    for (int i = 0; i < 4; ++i) {
+        check(QRectF(0, 0, 1, 1).contains(q[i]), "All corners must fit inside the image");
+        auto a = q[(i + 1) % 4] - q[i], b = q[(i + 2) % 4] - q[(i + 1) % 4];
+        check(a.x() * b.y() - a.y() * b.x() > .0001,
+              "Keep four distinct, clockwise corners without crossing edges");
+    }
+}
+void validateQuad(const QPolygonF &q) {
+    convex(q);
+    check(area(q) >= .0004 && area(q) <= .9025, "Portal area must be between 0.04% and 90.25%");
+    // Keep each edge progressing in the same direction as its full-canvas
+    // counterpart. The interpolated view then remains strictly convex.
+    for (int i = 0; i < 4; ++i)
+        check(QPointF::dotProduct(q[(i + 1) % 4] - q[i], unit[(i + 1) % 4] - unit[i]) > .01,
+              "Keep the portal upright");
+    QTransform h;
+    check(QTransform::quadToSquare(q, h), "Cannot invert the portal");
+    // Avoid crossing the projective horizon anywhere on the parent canvas.
+    for (auto pt : unit)
+        check(h.m13() * pt.x() + h.m23() * pt.y() + h.m33() > .035,
+              "Perspective too steep. Reduce the tilt.");
+}
+QPolygonF solvePortal(const QPolygonF &child, const QPolygonF &parent) {
+    convex(child);
+    convex(parent);
+    QTransform h;
+    check(QTransform::quadToQuad(child, parent, h), "The four pairs cannot define a portal");
+    QPolygonF q;
+    for (auto pt : unit) {
+        auto v = h.map(pt);
+        check(std::isfinite(v.x()) && std::isfinite(v.y()), "Invalid projection");
+        if (qAbs(v.x()) < 1e-9)
+            v.setX(0);
+        if (qAbs(v.y()) < 1e-9)
+            v.setY(0);
+        if (qAbs(v.x() - 1) < 1e-9)
+            v.setX(1);
+        if (qAbs(v.y() - 1) < 1e-9)
+            v.setY(1);
+        q << v;
+    }
+    validateQuad(q);
+    return q;
+}
+static QTransform warp(const QPolygonF &q, QSize size) {
+    QTransform h;
+    check(QTransform::squareToQuad(q, h), "Invalid portal transform");
+    return QTransform::fromScale(1. / size.width(), 1. / size.height()) * h *
+           QTransform::fromScale(size.width(), size.height());
+}
+
 Route::Route(const Project &p) : mode(p.mode), frames(p.count()) {
     p.validate();
     steps = p.routes.value(p.active);
@@ -8,7 +75,7 @@ Route::Route(const Project &p) : mode(p.mode), frames(p.count()) {
     QList<double> weights, speed;
     for (int i = 0; i < n; i++) {
         auto &s = steps[i];
-        double z = -std::log(s.r);
+        double z = -std::log(s.quad.isEmpty() ? s.r : std::sqrt(area(s.quad)));
         distances << z;
         weights << (s.weight ? s.weight : z);
         sum += weights.last();
@@ -54,6 +121,8 @@ Pose Route::at(double frame) const {
     return {i, qBound(0., u, 1.)};
 }
 QTransform placement(const Step &s, QSize sz) {
+    if (!s.quad.isEmpty())
+        return warp(s.quad, sz);
     return QTransform().translate(s.x * sz.width(), s.y * sz.height()).scale(s.r, s.r);
 }
 QTransform camera(const Step &s, QSize sz, double u) {
@@ -72,6 +141,26 @@ QTransform camera(const Step &s, QSize sz, double u) {
     double t = (u - left.at) / (right.at - left.at);
     t = t * t * (3 - 2 * t);
     auto mix = [&](double a, double b) { return a + (b - a) * t; };
+    if (!s.quad.isEmpty()) {
+        // The camera is the inverse of a moving crop. At the handoff it
+        // cancels the child's complete projective placement.
+        const double r = std::sqrt(area(s.quad));
+        const double progress = (1 - std::pow(r, u)) / (1 - r);
+        QPolygonF view;
+        for (int i = 0; i < 4; ++i)
+            view << unit[i] + (s.quad[i] - unit[i]) * progress;
+        bool ok = false;
+        auto camera = warp(view, sz).inverted(&ok);
+        check(ok, "Singular projective camera");
+        auto offset = QPointF((mix(left.dx, right.dx) + s.panX * mid) * sz.width(),
+                              (mix(left.dy, right.dy) + s.panY * mid) * sz.height());
+        auto zoom = std::exp2(mix(left.stops, right.stops));
+        return camera * QTransform()
+                            .translate(c.x(), c.y())
+                            .rotate(s.rotation * mid + mix(left.angle, right.angle))
+                            .scale(zoom, zoom)
+                            .translate(-c.x() - offset.x(), -c.y() - offset.y());
+    }
     v += QPointF(mix(left.dx, right.dx) * sz.width(), mix(left.dy, right.dy) * sz.height());
     scale *= std::exp2(mix(left.stops, right.stops));
     v += QPointF(s.panX * sz.width(), s.panY * sz.height()) * mid;

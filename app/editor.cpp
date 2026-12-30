@@ -1,9 +1,9 @@
-#include "alignreview.h"
 #include "controls.h"
 #include "core/studio.h"
 #include "exportprofile.h"
 #include "imagepipe.h"
 #include "narration.h"
+#include "perspective.h"
 #include <QApplication>
 #include <QBoxLayout>
 #include <QCheckBox>
@@ -51,14 +51,20 @@ class Canvas : public QWidget {
     bool safe = false;
     QPointF vertexPoint(int j) const {
         auto pt = portal.mask[j];
+        if (!portal.quad.isEmpty())
+            return projection().map(pt);
         return box().topLeft() + QPointF(pt.x() * box().width(), pt.y() * box().height());
     }
     QPointF normalized(QPointF pt) const {
+        if (!portal.quad.isEmpty()) {
+            auto uv = projection().inverted().map(pt);
+            return {qBound(0., uv.x(), 1.), qBound(0., uv.y(), 1.)};
+        }
         auto v = pt - box().topLeft();
         return {qBound(0., v.x() / box().width(), 1.), qBound(0., v.y() / box().height(), 1.)};
     }
     void keyPressEvent(QKeyEvent *e) override {
-        if (editing && e->key() >= Qt::Key_Left && e->key() <= Qt::Key_Down) {
+        if (editing && portal.quad.isEmpty() && e->key() >= Qt::Key_Left && e->key() <= Qt::Key_Down) {
             double amount = e->modifiers().testFlag(Qt::ShiftModifier) ? 10 : 1;
             auto next = portal;
             next.x = qBound(0.,
@@ -102,7 +108,14 @@ class Canvas : public QWidget {
         QSize s = aspect.scaled(size() - QSize(36, 36), Qt::KeepAspectRatio);
         return QRectF((width() - s.width()) * .5, (height() - s.height()) * .5, s.width(), s.height());
     }
+    QTransform projection() const {
+        auto a = area();
+        return placement(portal, {1, 1}) * QTransform::fromScale(a.width(), a.height()) *
+               QTransform::fromTranslate(a.x(), a.y());
+    }
     QRectF box() const {
+        if (!portal.quad.isEmpty())
+            return projection().mapRect(QRectF(0, 0, 1, 1));
         auto a = area();
         return QRectF(a.x() + portal.x * a.width(), a.y() + portal.y * a.height(), portal.r * a.width(),
                       portal.r * a.height());
@@ -130,8 +143,12 @@ class Canvas : public QWidget {
         if (editing) {
             auto b = box();
             p.setPen(QPen(QColor("#52e3cf"), 2));
-            p.drawRect(b);
-            p.fillRect(QRectF(b.bottomRight() - QPointF(6, 6), QSizeF(12, 12)), QColor("#52e3cf"));
+            if (!portal.quad.isEmpty())
+                p.drawPolygon(projection().map(QPolygonF(QRectF(0, 0, 1, 1))));
+            else {
+                p.drawRect(b);
+                p.fillRect(QRectF(b.bottomRight() - QPointF(6, 6), QSizeF(12, 12)), QColor("#52e3cf"));
+            }
             p.fillRect(QRectF(b.left() - 1, b.top() - 22, 76, 22), QColor("#52e3cf"));
             if (!portal.mask.empty()) {
                 QPolygonF poly;
@@ -168,6 +185,8 @@ class Canvas : public QWidget {
         if (e->button() != Qt::LeftButton)
             return;
         original = portal;
+        if (!portal.quad.isEmpty())
+            return;
         origin = e->position();
         resizeMode = !box().contains(origin) || QLineF(origin, box().bottomRight()).length() < 16;
         if (resizeMode && QLineF(origin, box().bottomRight()).length() >= 16) {
@@ -185,6 +204,8 @@ class Canvas : public QWidget {
             update();
             return;
         }
+        if (!portal.quad.isEmpty())
+            return;
         auto d = e->position() - origin;
         auto a = area();
         portal = original;
@@ -594,6 +615,8 @@ class Editor : public QMainWindow {
         if (row() >= 0) {
             auto &s = steps()[row()];
             canvas->portal = s;
+            for (auto k : {"Left", "Top", "Scale"})
+                fields[k]->setEnabled(s.quad.isEmpty());
             canvas->vertex = -1;
             transition->setCurrentText(s.transition);
             for (auto [k, v] : QMap<QString, double>{{"Left", s.x * 100},
@@ -825,11 +848,15 @@ class Editor : public QMainWindow {
             note(e.what());
         }
     }
-    void alignPortal(QString testShot = {}) {
+    void alignPortal(QString testShot = {}, bool perspective = false) {
         int index = row();
         if (index < 0 || steps().size() < 2 ||
             (index + 1 == steps().size() && project.mode != "Loop")) {
             note("Select a scene with a following scene to align.");
+            return;
+        }
+        if (!perspective && !steps()[index].quad.isEmpty()) {
+            note("Choose Use rectangle in Perspective before automatic alignment.");
             return;
         }
         stop();
@@ -839,11 +866,11 @@ class Editor : public QMainWindow {
         auto cancel = std::make_shared<std::atomic_bool>(false);
         connect(progress, &QProgressDialog::canceled, this, [cancel] { *cancel = true; });
         progress->show();
-        assets.start([this, index, p = project, cancel, progress, testShot] {
-            auto pair = analyzePair(p, index, *cancel);
+        assets.start([this, index, p = project, cancel, progress, testShot, perspective] {
+            auto pair = analyzePair(p, index, *cancel, !perspective);
             QMetaObject::invokeMethod(
                 this,
-                [this, index, p, cancel, progress, pair, testShot] {
+                [this, index, p, cancel, progress, pair, testShot, perspective] {
                     progress->hide();
                     progress->deleteLater();
                     if (*cancel || index != row() || project.json() != p.json())
@@ -852,7 +879,8 @@ class Editor : public QMainWindow {
                         note(pair.error);
                         return;
                     }
-                    if (auto adjusted = reviewPortal(this, p, index, pair, testShot)) {
+                    if (auto adjusted = perspective ? reviewPerspective(this, p, index, pair, testShot)
+                                                    : reviewPortal(this, p, index, pair, testShot)) {
                         change([&] { steps()[index] = *adjusted; });
                         note("Portal updated. Press Ctrl+Z to undo.");
                     }
@@ -1020,7 +1048,10 @@ class Editor : public QMainWindow {
                 title->setPos(10, 9);
                 title->setAcceptedMouseButtons(Qt::NoButton);
                 auto detail = new QGraphicsSimpleTextItem(
-                    QString("%1%   %2").arg(step.r * 100, 0, 'f', 1).arg(step.transition), rect);
+                    !step.quad.isEmpty()
+                        ? QString("Quad   ") + step.transition
+                        : QString("%1%   %2").arg(step.r * 100, 0, 'f', 1).arg(step.transition),
+                    rect);
                 detail->setPos(10, 34);
                 detail->setBrush(QColor("#88dacf"));
                 detail->setAcceptedMouseButtons(Qt::NoButton);
@@ -1162,14 +1193,14 @@ class Editor : public QMainWindow {
         previewPool.waitForDone();
         assets.waitForDone();
     }
-    bool alignmentSmoke(QString file) {
+    bool alignmentSmoke(QString file, bool perspective = false) {
         QTemporaryDir temp;
         if (file.isEmpty())
             file = temp.filePath("alignment.png");
         if (steps().size() < 2 || !temp.isValid() || QFileInfo::exists(file))
             return false;
         auto before = project.json();
-        alignPortal(file);
+        alignPortal(file, perspective);
         QEventLoop loop;
         QTimer poll, deadline;
         connect(&poll, &QTimer::timeout, &loop, [&] {
@@ -1181,8 +1212,9 @@ class Editor : public QMainWindow {
         deadline.start(15000);
         loop.exec(QEventLoop::ExcludeUserInputEvents);
         auto after = project.json();
-        if (before == after || !QFileInfo::exists(file) || steps()[0].transition != "Feather" ||
-            steps()[0].feather <= 0)
+        if (before == after || !QFileInfo::exists(file) ||
+            (perspective ? (steps()[0].quad.size() != 4 || steps()[0].seam == std::array<double, 3>{})
+                         : (steps()[0].transition != "Feather" || steps()[0].feather <= 0)))
             return false;
         history(true);
         if (before != project.json())
@@ -1328,6 +1360,9 @@ class Editor : public QMainWindow {
         tools->addAction("Camera keyframes", this, [&] { inspectMove(); }, QKeySequence("Ctrl+K"));
         tools->addAction("Route map", this, [&] { graph(); }, QKeySequence("Ctrl+G"));
         tools->addAction("Check project quality", this, [&] { review(); }, QKeySequence("Ctrl+R"));
+        tools->addAction(
+            "Perspective and edge colors…", this, [&] { alignPortal({}, true); },
+            QKeySequence("Ctrl+Shift+P"));
         tools->addAction("Align portal…", this, [&] { alignPortal(); }, QKeySequence("Ctrl+Shift+A"));
         tools->addAction("Check loop", this, [&] { checkLoop(); });
         tools->addAction("Import folder…", this, [&] {
@@ -1471,8 +1506,9 @@ class Editor : public QMainWindow {
         button(nav, "Route map", [&] { graph(); });
         button(nav, "Check quality", [&] { review(); });
         button(nav, "Open demo", [&] {
-            auto choice = QInputDialog::getItem(this, "Examples", "Choose an illustration",
-                                                {"Journey", "InfiniteBook", "Five", "Canal"}, 0, false);
+            auto choice =
+                QInputDialog::getItem(this, "Examples", "Choose an illustration",
+                                      {"Journey", "InfiniteBook", "Five", "Canal", "Window"}, 0, false);
             if (choice.isEmpty())
                 return;
             auto root = QCoreApplication::applicationDirPath() + "/examples/";
@@ -1588,6 +1624,9 @@ class Editor : public QMainWindow {
             auto &s = steps()[row()];
             s.r = std::min({v / 100, 1 - s.x, 1 - s.y});
         });
+        auto perspectiveButton = new QPushButton("Perspective and edge colors…");
+        form->addRow(perspectiveButton);
+        connect(perspectiveButton, &QPushButton::clicked, this, [&] { alignPortal({}, true); });
         field("Mid X", -50, 50, [&](double v) { steps()[row()].panX = v / 100; });
         field("Mid Y", -50, 50, [&](double v) { steps()[row()].panY = v / 100; });
         field("Rotation", -180, 180, [&](double v) { steps()[row()].rotation = v; });
@@ -1845,9 +1884,14 @@ int main(int argc, char **argv) {
  )");
     oz::Editor editor(app.arguments().value(1));
     editor.show();
-    if (app.arguments().value(2) == "--alignment-test") {
-        QTimer::singleShot(500, &editor,
-                           [&] { app.exit(editor.alignmentSmoke(app.arguments().value(3)) ? 0 : 1); });
+    if (app.arguments().value(2) == "--alignment-test" ||
+        app.arguments().value(2) == "--perspective-test") {
+        QTimer::singleShot(500, &editor, [&] {
+            app.exit(editor.alignmentSmoke(app.arguments().value(3),
+                                           app.arguments().value(2) == "--perspective-test")
+                         ? 0
+                         : 1);
+        });
     }
     if (app.arguments().contains("--smoke-test")) {
         QTimer::singleShot(1800, &editor, [&] {

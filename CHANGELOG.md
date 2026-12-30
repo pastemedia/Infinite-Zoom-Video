@@ -1,3 +1,9 @@
+# 1.4.0 • Perspective portals
+
+- Fit a child to a tilted opening with four corners or four pairs of corresponding landmarks.
+- Match edge colors with adjustable strength and preview a selected point in the transition. The incoming scene returns to its original grade at handoff.
+- Added the Window demo, schema 3 migration backups, geometry, color and packaging tests, and installer upgrade coverage from 1.3.0.
+
 # 1.3.0 • Portal alignment
 
 - Added offline crop detection, a comparison dialog with overlay and difference views, manual refinement, suggested feather width and an isolated midpoint render.

@@ -4,6 +4,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QtCore>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 namespace oz {
@@ -39,7 +40,8 @@ struct Step {
     double x = .33, y = .33, r = .34, weight = 0, hold = 0, rotation = 0, feather = 0;
     double panX = 0, panY = 0;
     QString transition = "Hard";
-    QPolygonF mask;
+    QPolygonF mask, quad;
+    std::array<double, 3> seam{}; // Per-channel exposure stops, local to this portal.
     QList<CameraKey> keys;
 };
 struct Project {
@@ -69,6 +71,10 @@ struct Route {
     explicit Route(const Project &);
     Pose at(double frame) const;
 };
+QPolygonF corners(const Step &);
+void validateQuad(const QPolygonF &);
+QPolygonF solvePortal(const QPolygonF &child, const QPolygonF &parent);
+std::array<double, 3> seamCorrection(const QImage &, const QImage &, const Step &);
 QTransform placement(const Step &, QSize);
 QTransform camera(const Step &, QSize, double);
 QString digest(QString);
