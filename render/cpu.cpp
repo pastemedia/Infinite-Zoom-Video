@@ -62,6 +62,10 @@ void validateAudio(QString path) {
     QFile f(path);
     check(f.open(QIODevice::ReadOnly) && f.size() >= 44 && f.size() <= (128 << 20),
           "Missing or oversized WAV file");
+    waveFormat(f);
+}
+WaveFormat waveFormat(QIODevice &f) {
+    WaveFormat format;
     auto header = f.read(12);
     check(header.left(4) == "RIFF" && header.mid(8, 4) == "WAVE", "Expected a RIFF WAV file");
     bool valid = false;
@@ -81,12 +85,18 @@ void validateAudio(QString path) {
                      (type == 3 && bits == 32)) &&
                     channels >= 1 && channels <= 2 && rate >= 8000 && rate <= 192000 &&
                     align == channels * bits / 8 && bytes == rate * align;
+            if (valid)
+                format = {type, channels, bits, int(rate), align};
         }
-        if (tag == "data" && n && valid)
-            return;
+        if (tag == "data" && n && valid) {
+            check(n % format.stride == 0, "Incomplete WAV sample");
+            format.offset = f.pos();
+            format.frames = n / format.stride;
+            return format;
+        }
         check(f.seek(next + n % 2), "Invalid WAV");
     }
-    check(false, "Use mono or stereo PCM WAV (8 to 192 kHz)");
+    throw std::runtime_error("Use mono or stereo PCM WAV (8 to 192 kHz)");
 }
 static bool regional(QString file, QSize size) {
     if (qint64(size.width()) * size.height() <= 32000000)

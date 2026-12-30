@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.1.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.1.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.2.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.2.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.1.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-1.2.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -22,6 +22,14 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
 
+## Preview narration
+
+1. Move to the frame where the voice should start. Press **Ctrl+M**, choose a local PCM WAV, then select **Start at playhead**. Trim removes time from the source. The timeline start adds silence before it. Gain and fades affect both playback and export.
+2. Save the track. A blue marker shows its start. The waveform shows the louder channel after trim, gain and fades. Red peaks above 0 dBFS indicate possible clipping. Lower **Gain** in Narration to correct it.
+3. Press **Space** to start or pause. Click or drag the waveform to seek, then press Space again. **Mute preview** and the volume slider affect only this listening session. The editor follows the output clock during playback. Loop and ping-pong repeat the project soundtrack from the beginning of each cycle.
+
+The editor uses the default audio output. If it is unavailable, preview continues visually. Source WAVs may contain mono or stereo PCM at 8–192 kHz, up to 128 MiB. Preview resamples to 48 kHz with linear interpolation. The export encoder uses FFmpeg resampling, so the signals can differ slightly.
+
 ## Export an MP4
 
 Open **Export** (Ctrl+E) and select **1080p-mp4** or **720p-mp4**. Choose a new filename. MP4 uses H.264 with 8-bit 4:2:0 color and places playback metadata at the front of the file. The movie is silent unless you attach narration. Captions are rendered into the picture. The folder beside the destination holds temporary frames until verification completes. Windows includes all required codecs. Linux development builds need FFmpeg with libopenh264 or libx264 and the AAC encoder for narration.
@@ -31,7 +39,7 @@ Open **Export** (Ctrl+E) and select **1080p-mp4** or **720p-mp4**. Choose a new 
 - Press F1 for help. Import a folder or a selection. Preview resolution adapts during playback. Ctrl+Left and Ctrl+Right step through frames.
 - Ctrl+K opens camera keyframes. Add offsets along a move and adjust pan, zoom stops and angle. In placement mode drag gold mask vertices, double-click to insert and right-click to remove. Focus the canvas and use arrows to nudge a portal.
 - Ctrl+G opens the route map. Ctrl+R checks source files and framing. Use the View menu for guides and high contrast.
-- Ctrl+T adds captions. Review font coverage on the export PC because glyphs depend on installed fonts. Ctrl+M attaches one local mono or stereo PCM WAV with timing, gain and fade controls. Playback in the editor is silent. MP4 uses AAC audio. WebM uses Opus. Both encode at 48 kHz.
+- Ctrl+T adds captions. Review font coverage on the export PC because glyphs depend on installed fonts. Ctrl+M attaches one local mono or stereo PCM WAV with timing, gain and fade controls. Press Space to monitor the track with the animation. MP4 uses AAC audio. WebM uses Opus. Both encode at 48 kHz.
 - Pause or cancel while producing frames. CLI users can pass `--control path.txt` and write `pause`, `run` or `cancel` to that file. Final encoding may take additional time.
 
 ## Build on Windows x64

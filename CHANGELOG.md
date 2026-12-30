@@ -1,3 +1,9 @@
+# 1.2.0 • Narration preview
+
+- Added playback synchronized to the audio device, waveform seeking, track peak and clipping warnings, preview mute and volume, and a Start at playhead control.
+- Kept the existing project format and export settings. Visual playback remains available without a working audio device.
+- Added deterministic mixer checks and a virtual device test for the installed editor.
+
 # 1.1.0 • Offline MP4 export
 
 - Added 720p and 1080p H.264 MP4 with optional 48 kHz AAC, fast start and seek verification. WebM remains the default.

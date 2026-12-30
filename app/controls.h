@@ -143,13 +143,13 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
     };
     return grid.exec() == QDialog::Accepted;
 }
-inline bool audioDialog(QWidget *parent, Project &p) {
+inline bool audioDialog(QWidget *parent, Project &p, int frame) {
     QDialog dialog(parent);
     dialog.setWindowTitle("Narration and soundtrack");
     auto form = new QFormLayout(&dialog);
     auto guide =
         new QLabel("Choose a local WAV you have rights to use. MP4 and WebM export mix this track "
-                   "at 48 kHz. Preview and PNG sequences are silent.");
+                   "at 48 kHz. Space previews narration. Preview volume does not change the export.");
     guide->setWordWrap(true);
     form->addRow(guide);
     auto choose = new QPushButton("Choose WAV…");
@@ -173,6 +173,10 @@ inline bool audioDialog(QWidget *parent, Project &p) {
          fade = number(p.audio.fade, 0, p.seconds, 3), gain = number(p.audio.gain, -60, 12);
     form->addRow("Trim start (s)", trim);
     form->addRow("Start on timeline (s)", delay);
+    auto here = new QPushButton("Start at playhead");
+    QObject::connect(here, &QPushButton::clicked, &dialog,
+                     [&] { delay->setValue(double(frame) / p.fps); });
+    form->addRow("", here);
     form->addRow("Fade in / out (s)", fade);
     form->addRow("Gain (dB)", gain);
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
@@ -184,6 +188,11 @@ inline bool audioDialog(QWidget *parent, Project &p) {
                 p.audio = {};
             else {
                 validateAudio(path);
+                QFile source(path);
+                check(source.open(QIODevice::ReadOnly), "Cannot open WAV");
+                auto wav = waveFormat(source);
+                check(qRound64(trim->value() * wav.rate) < wav.frames,
+                      "Trim starts after the WAV ends.");
                 p.audio = {path,           digest(path),  trim->value(),
                            delay->value(), gain->value(), fade->value()};
             }

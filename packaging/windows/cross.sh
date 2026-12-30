@@ -16,11 +16,12 @@ build build/win/project.o: cc core/project.cpp
 build build/win/camera.o: cc core/camera.cpp
 build build/win/package.o: cc core/package.cpp
 build build/win/cpu.o: cc render/cpu.cpp
+build build/win/device.o: cc app/device.cpp
 build build/win/editor.o: cc app/editor.cpp
 build build/win/cli.o: cc app/cli.cpp
 build build/win/test.o: cc tests/core.cpp
-build build/win/omegazoom.exe: link build/win/editor.o build/win/cli.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o
+build build/win/omegazoom.exe: link build/win/editor.o build/win/cli.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/device.o
   flags = -mwindows
-build build/win/zoomtests.exe: link build/win/test.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o
+build build/win/zoomtests.exe: link build/win/test.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/device.o
 NINJA
 ninja -f build/win/build.ninja -j "${JOBS:-3}"

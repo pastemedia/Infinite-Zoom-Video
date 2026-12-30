@@ -2,6 +2,7 @@
 #include "core/studio.h"
 #include "exportprofile.h"
 #include "imagepipe.h"
+#include "narration.h"
 #include <QApplication>
 #include <QBoxLayout>
 #include <QCheckBox>
@@ -211,13 +212,17 @@ class Ribbon : public QWidget {
     double pos = 0;
     QList<double> markers;
     QList<QPair<double, double>> titles;
-    double soundStart = -1;
+    std::shared_ptr<const Narration> narration;
     Ribbon() {
         setFixedHeight(60);
         setAccessibleName("Route timing and media tracks");
     }
     void mousePressEvent(QMouseEvent *e) override {
         if (!ends.empty())
+            seek(int(e->position().x()));
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (e->buttons() & Qt::LeftButton && !ends.empty())
             seek(int(e->position().x()));
     }
     void paintEvent(QPaintEvent *) override {
@@ -246,9 +251,24 @@ class Ribbon : public QWidget {
         for (auto c : titles)
             p.fillRect(QRectF(c.first * width(), 43, (c.second - c.first) * width(), 6),
                        QColor("#b79df1"));
-        if (soundStart >= 0)
-            p.fillRect(QRectF(soundStart * width(), 52, (1 - soundStart) * width(), 6),
-                       QColor("#57baa8"));
+        if (narration) {
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.fillRect(0, 52, width(), 38, QColor("#101921"));
+            p.fillRect(0, 71, width(), 1, QColor("#2e4a50"));
+            for (int x = 0; x < width(); ++x) {
+                int lo = x * Narration::bins / width(), hi = (x + 1) * Narration::bins / width();
+                float peak = 0;
+                for (int i = lo; i < qMax(lo + 1, hi); i++)
+                    peak = qMax(peak, narration->peaks[i]);
+                if (peak > 0) {
+                    int h = qMax(1, qRound(17 * qMin(1.f, peak)));
+                    p.fillRect(x, 71 - h, 1, 2 * h + 1,
+                               peak > 1 ? QColor("#ff806f") : QColor("#64e1c0"));
+                }
+            }
+            int cue = int(width() * narration->start / narration->length);
+            p.fillRect(cue, 52, 2, 38, QColor("#95d4f5"));
+        }
         p.setPen(QPen(QColor("#ffbd70"), 2));
         int x = int(width() * pos);
         p.drawLine(x, 0, x, height());
@@ -281,7 +301,80 @@ class Editor : public QMainWindow {
     int generation = 0;
     QTimer tick, autosave;
     QElapsedTimer elapsed;
+    Monitor monitor;
+    bool testOutput = false;
+    QThreadPool audioPool;
+    QByteArray audioKey;
+    QCheckBox *mute = new QCheckBox("Mute preview");
+    QSlider *volume = new QSlider(Qt::Horizontal);
+    QLabel *peakLabel = new QLabel;
+    qint64 lastAudio = -1, lastTick = 0;
     int base = 0;
+    void prepareAudio() {
+        const auto a = project.audio;
+        const int seconds = project.seconds;
+        auto key = QJsonDocument(
+                       QJsonArray{a.file, a.hash, a.trim, a.delay, a.gain, a.fade, seconds,
+                                  a.file.isEmpty()
+                                      ? 0.
+                                      : double(QFileInfo(a.file).lastModified().toMSecsSinceEpoch())})
+                       .toJson();
+        if (audioKey == key)
+            return;
+        audioKey = key;
+        audioPool.clear();
+        monitor.stop();
+        ribbon->narration.reset();
+        ribbon->setFixedHeight(a.file.isEmpty() ? 60 : 94);
+        mute->setVisible(!a.file.isEmpty());
+        volume->setVisible(!a.file.isEmpty());
+        peakLabel->clear();
+        if (a.file.isEmpty())
+            return;
+        peakLabel->setText("Loading WAV…");
+        audioPool.start([this, a, key, seconds] {
+            std::shared_ptr<Narration> clip;
+            QString error;
+            try {
+                clip = std::make_shared<Narration>(a, seconds);
+            } catch (const std::exception &e) {
+                error = QString::fromUtf8(e.what());
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, clip, key, error] {
+                    if (key != audioKey)
+                        return;
+                    if (!clip) {
+                        peakLabel->setText("Audio unavailable");
+                        note(error);
+                        return;
+                    }
+                    ribbon->narration = clip;
+                    ribbon->update();
+                    peakLabel->setStyleSheet(clip->maximum > 1 ? "color:#ff806f" : "color:#64e1c0");
+                    peakLabel->setText(clip->maximum == 0
+                                           ? "Silent WAV"
+                                           : QString("%1%2 dBFS")
+                                                 .arg(clip->maximum > 1 ? "Clip  " : "Peak  ")
+                                                 .arg(20 * std::log10(clip->maximum), 0, 'f', 1));
+                    if (elapsed.isValid())
+                        startAudio();
+                },
+                Qt::QueuedConnection);
+        });
+    }
+    void startAudio() {
+        if (!ribbon->narration)
+            return;
+        const qint64 at = qint64(base) * Narration::rate / project.fps +
+                          (elapsed.isValid() ? elapsed.elapsed() * 48 : 0);
+        lastAudio = -1;
+        lastTick = 0;
+        if (!monitor.play(ribbon->narration, at, project.mode == "Loop" || project.mode == "Ping-pong",
+                          testOutput))
+            note("No audio output device. Visual preview continues. Export audio is unaffected.");
+    }
     // Only one preview is outstanding. Destroy the pool before the renderer.
     QThreadPool previewPool;
     bool rendering = false;
@@ -301,6 +394,7 @@ class Editor : public QMainWindow {
     }
     void note(QString s) { statusBar()->showMessage(s); }
     void stop() {
+        monitor.stop();
         elapsed.invalidate();
         play->setText("Play");
     }
@@ -523,7 +617,7 @@ class Editor : public QMainWindow {
         for (auto &c : project.captions)
             ribbon->titles.append(
                 {double(c.first) / project.count(), double(c.last) / project.count()});
-        ribbon->soundStart = project.audio.file.isEmpty() ? -1 : project.audio.delay / project.seconds;
+        prepareAudio();
         if (!steps().empty()) {
             Route r(project);
             double last = 0;
@@ -1027,12 +1121,35 @@ class Editor : public QMainWindow {
 
   public:
     ~Editor() override {
+        stop();
+        audioPool.waitForDone();
         previewPool.waitForDone();
         assets.waitForDone();
     }
     bool smoke() {
         if (canvas->image.isNull() || steps().size() < 3 || fields["Scale"]->visibleRegion().isEmpty())
             return false;
+        if (!project.audio.file.isEmpty()) {
+            if (!ribbon->narration)
+                return false;
+            testOutput = true;
+            auto snapshotBefore = project.json();
+            seek(project.count() / 3);
+            int startFrame = timeline->value();
+            play->click();
+            mute->setChecked(true);
+            bool ok = monitor.playing() && monitor.volume.load() == 0;
+            QEventLoop loop;
+            QTimer::singleShot(250, &loop, &QEventLoop::quit);
+            loop.exec(QEventLoop::ExcludeUserInputEvents);
+            mute->setChecked(false);
+            ok = ok && timeline->value() > startFrame && monitor.volume.load() == 1 &&
+                 monitor.position.load() > qint64(startFrame) * Narration::rate / project.fps;
+            stop();
+            testOutput = false;
+            if (!ok || monitor.playing() || snapshotBefore != project.json())
+                return false;
+        }
         auto before = project.json();
         fields["Scale"]->setValue(22);
         auto after = project.json();
@@ -1047,6 +1164,7 @@ class Editor : public QMainWindow {
         return ok;
     }
     Editor(QString file) {
+        audioPool.setMaxThreadCount(1);
         previewPool.setMaxThreadCount(1);
         assets.setMaxThreadCount(1);
         canvas->setFocusPolicy(Qt::StrongFocus);
@@ -1326,6 +1444,7 @@ class Editor : public QMainWindow {
                 base = timeline->value() == timeline->maximum() ? 0 : timeline->value();
                 shown = dropped = 0;
                 lastShown = -1;
+                startAudio();
                 elapsed.start();
                 play->setText("Pause");
                 request();
@@ -1516,12 +1635,27 @@ class Editor : public QMainWindow {
                     return;
                 stop();
                 auto draft = project;
-                if (audioDialog(this, draft))
+                if (audioDialog(this, draft, timeline->value()))
                     change([&] { project = draft; });
             },
             "Ctrl+M");
         trackbar->addWidget(tracks);
-        trackbar->addStretch();
+        tracks->setMinimumWidth(0);
+        tracks->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        trackbar->setStretchFactor(tracks, 1);
+        trackbar->addWidget(peakLabel);
+        trackbar->addWidget(mute);
+        volume->setRange(0, 100);
+        volume->setValue(100);
+        volume->setFixedWidth(110);
+        volume->setAccessibleName("Preview volume");
+        volume->setToolTip("Monitor volume only. Use Narration to change exported gain.");
+        trackbar->addWidget(volume);
+        auto adjustVolume = [this] {
+            monitor.volume.store(mute->isChecked() ? 0.f : volume->value() / 100.f);
+        };
+        connect(mute, &QCheckBox::toggled, this, adjustVolume);
+        connect(volume, &QSlider::valueChanged, this, adjustVolume);
         layout->addWidget(ribbon);
         ribbon->seek = [&](int x) {
             stop();
@@ -1535,6 +1669,7 @@ class Editor : public QMainWindow {
         time->addWidget(timeline, 1);
         time->addWidget(clock);
         connect(timeline, &QSlider::sliderPressed, this, [&] { stop(); });
+        connect(timeline, &QSlider::actionTriggered, this, [&](int) { stop(); });
         connect(timeline, &QSlider::valueChanged, this, [&](int) {
             if (!syncing) {
                 edit = false;
@@ -1543,7 +1678,20 @@ class Editor : public QMainWindow {
         });
         connect(&tick, &QTimer::timeout, this, [&] {
             if (elapsed.isValid()) {
-                int n = base + int(elapsed.elapsed() * project.fps / 1000);
+                qint64 n = base + elapsed.elapsed() * project.fps / 1000;
+                if (monitor.playing()) {
+                    auto cursor = monitor.position.load();
+                    n = cursor * project.fps / Narration::rate;
+                    if (cursor != lastAudio) {
+                        lastAudio = cursor;
+                        lastTick = elapsed.elapsed();
+                    } else if (elapsed.elapsed() - lastTick > 750) {
+                        monitor.stop();
+                        base = int(n % project.count());
+                        elapsed.restart();
+                        note("Audio device stopped. Continuing visual preview.");
+                    }
+                }
                 if (n >= project.count() && project.mode != "Loop" && project.mode != "Ping-pong") {
                     stop();
                     n = project.count() - 1;

@@ -76,6 +76,11 @@ void writeFile(QString, QByteArray);
 QByteArray readFile(QString, qint64 limit = 16777216);
 Scene importAsset(QString);
 QSize assetSize(QString);
+struct WaveFormat {
+    int type = 0, channels = 0, bits = 0, rate = 0, stride = 0;
+    qint64 offset = 0, frames = 0;
+};
+WaveFormat waveFormat(QIODevice &);
 void validateAudio(QString);
 void bundle(Project, QString);
 void unpack(QString, QString);

@@ -17,3 +17,7 @@ Schema 1 loads with empty new tracks. First save over a schema 1 manifest retain
 - Each route step has a keys array of up to 128 entries. Each entry is [move fraction, horizontal offset, vertical offset, zoom stops, rotation degrees]. Fractions increase strictly between zero and one. Offsets use canvas fractions. Endpoints have neutral offsets.
 - The captions array contains text, first (inclusive frame), last (exclusive frame), height and y (fractions of canvas height). The shared renderer uses the local font system.
 - The audio object is empty or contains uri, sha256, trim, delay, gain and fade. Timing uses seconds and gain uses dB. Packaging copies the WAV by hash. WebM encodes 48 kHz Opus, padded or trimmed to the project duration.
+
+## Narration preview
+
+A single background worker loads and verifies a bounded WAV snapshot, computes 4096 peak bins and returns immutable PCM to the editor. The audio callback reads that snapshot without file access, generates stereo float frames at 48 kHz and reports the current block position through an atomic counter. The editor derives frames from this clock, skipping visual frames as needed. Linear interpolation and device buffering can differ from FFmpeg export. If callbacks stop for 750 ms, the visual timer takes over. Stopping joins the device before releasing the clip. Preview mute and volume stay outside project data.

@@ -2,3 +2,6 @@
 examples/**/*.svg text eol=lf
 *.msi binary
 *.exe binary
+
+# Retain the exact upstream files and checksum.
+third_party/miniaudio/* -text -whitespace

@@ -1,8 +1,12 @@
 # Third-party inventory for development
 
-## Windows offline MSI 1.1.0
+## Windows offline MSI 1.2.0
 
 The MSI is a separate distribution from the Linux test build. It embeds Qt Base and Qt SVG 6.12.1, the MinGW runtime, libarchive 3.8.12, WebP 1.6.0, libvpx 1.17.0, Opus 1.6.1 and the transitive DLLs selected by the PE import scan. FFmpeg and FFprobe are built from unmodified FFmpeg 7.1.2 source with networking disabled. The sources.sha256 manifest in packaging/windows identifies the exact SDK packages and FFmpeg archive. The installed licenses folder, NOTICE.txt and SHA256SUMS.txt describe the binary payload.
+
+### Audio preview
+
+[miniaudio 0.11.26](https://github.com/mackron/miniaudio) is compiled into the editor under MIT-0. The unmodified header and license in third_party/miniaudio come from the [MSYS2 UCRT64 package](https://github.com/msys2/msys2-autobuild/actions/runs/45495252276/job/138803909411) mingw-w64-ucrt-x86_64-miniaudio-0.11.26-2-any.pkg.tar.zst. Package SHA-256 is `e7c4d37ab07e09043f894343bcd164c66adae73627fbd382422d57e5c80c3317`. Header SHA-256 is `6b376c7fbb1352ba1e0e432ab66069b335ea9405e45cb6c30b97ef0f3c9c3e0e`. The device layer uses playback only. The editor reads PCM data with its own bounded WAV reader.
 
 ### H.264 and AAC
 

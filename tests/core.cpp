@@ -1,3 +1,4 @@
+#include "app/narration.h"
 #include "core/studio.h"
 using namespace oz;
 static void fails(std::function<void()> f) {
@@ -8,11 +9,67 @@ static void fails(std::function<void()> f) {
     }
     throw std::runtime_error("Expected rejection");
 }
+static void audioTests(const QString &path) {
+    QByteArray data;
+    QDataStream wav(&data, QIODevice::WriteOnly);
+    wav.setByteOrder(QDataStream::LittleEndian);
+    wav.writeRawData("RIFF", 4);
+    wav << quint32(32036);
+    wav.writeRawData("WAVEfmt ", 8);
+    wav << quint32(16) << quint16(1) << quint16(2) << quint32(8000) << quint32(32000) << quint16(4)
+        << quint16(16);
+    wav.writeRawData("data", 4);
+    wav << quint32(32000);
+    for (int i = 0; i < 8000; ++i)
+        wav << qint16(i < 2000 ? 0 : 16384) << qint16(i < 2000 ? 0 : -8192);
+    writeFile(path, data);
+    validateAudio(path);
+    Audio a{path, digest(path), .25, .25, 0, .125};
+    auto sound = std::make_shared<Narration>(a, 1);
+    check(sound->maximum == .5f && sound->peaks[512] == 0 && sound->peaks[2048] == .5f,
+          "audio waveform");
+    float buffer[4];
+    sound->render(buffer, 2, 11999, false, 1);
+    check(buffer[0] == 0 && buffer[2] == 0, "delayed fade start");
+    sound->render(buffer, 2, 15000, false, 1);
+    check(buffer[0] == .25f && buffer[1] == -.125f, "stereo fade and sample rate");
+    sound->render(buffer, 2, 24000, false, .5f);
+    check(buffer[0] == .25f && buffer[1] == -.125f, "monitor attenuation");
+    sound->render(buffer, 2, 24000, false, 0);
+    check(buffer[0] == 0 && buffer[1] == 0, "mute");
+    sound->render(buffer, 2, 72000, true, 1);
+    check(buffer[0] == .5f && buffer[1] == -.25f, "repeat from offset");
+    sound->render(buffer, 2, 72000, false, 1);
+    check(buffer[0] == 0 && buffer[1] == 0, "stop at end");
+    sound->render(buffer, 2, 45000, false, 1);
+    check(buffer[0] == .25f, "fade out");
+    Monitor monitor;
+    check(monitor.play(sound, 24000, true, true), "null playback device");
+    QElapsedTimer timer;
+    timer.start();
+    while (monitor.position.load() == 24000 && timer.elapsed() < 1500)
+        QThread::msleep(10);
+    monitor.stop();
+    check(!monitor.playing() && monitor.position.load() > 24000, "audio clock");
+    a.gain = 12;
+    Narration hot(a, 1);
+    hot.render(buffer, 2, 24000, false, 1);
+    check(hot.maximum > 1 && buffer[0] == 1, "clipping");
+    a.trim = 1;
+    fails([&] { Narration invalid(a, 1); });
+    a.trim = 0;
+    a.hash = "wrong";
+    fails([&] { Narration invalid(a, 1); });
+    data.chop(1);
+    writeFile(path, data);
+    fails([&] { validateAudio(path); });
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QTemporaryDir d;
         check(d.isValid(), "temp");
+        audioTests(d.filePath("preview.wav"));
         auto p = Project::read("examples/Journey.ozm");
         check(p.count() == 900, "frame count");
         auto old = d.filePath("old.ozm");
