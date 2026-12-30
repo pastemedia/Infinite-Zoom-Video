@@ -1,6 +1,6 @@
 # Third-party inventory for development
 
-## Windows offline MSI 2.2.0
+## Windows offline MSI 2.3.0
 
 The MSI is a separate distribution from the Linux test build. It embeds Qt Base (including OpenGL and OpenGL Widgets) and Qt SVG 6.12.1, the MinGW runtime, libarchive 3.8.12, WebP 1.6.0, libvpx 1.17.0, Opus 1.6.1 and the transitive DLLs selected by the PE import scan. FFmpeg and FFprobe are built from unmodified FFmpeg 7.1.2 source with networking disabled. The sources.sha256 manifest in packaging/windows identifies the exact SDK packages and FFmpeg archive. The installed licenses folder, NOTICE.txt and SHA256SUMS.txt describe the binary payload.
 

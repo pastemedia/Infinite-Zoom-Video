@@ -89,3 +89,9 @@ The shared renderer averages four subframe poses before adding video and caption
 Schema 8 replaces schema 7's single video object with a clips array ordered back to front. Each of up to four entries retains the source URI, digest, first frame (inclusive), last frame (exclusive), trim in seconds, x, y, scale and opacity. Cut requires transitionFrames zero. Fade, Wipe, Zoom and Slide require a positive integer transitionFrames no greater than half the interval, applied at each end. The effect field holds the case-sensitive name. A single Cut clip still saves in schema 7.
 
 Each layer has its own reader. Preview workers retain up to 12 MiB of decoded frames per reader for short reverse seeks. Packages deduplicate identical video assets. Recent project paths live in local settings outside the manifest.
+
+## Video motion in 2.3
+
+Any clip with motion selects schema 9. Other projects retain their earlier schema. The optional motion array on a clip contains 1–100 objects with strictly increasing integer percent values from 1 through 100 and normalized x, y, scale and opacity in the same ranges as the base layer. The base pose is at 0%. The first and final included frames map to 0% and 100%. A one-frame clip uses its base pose. Each segment interpolates with cubic smoothstep. The last pose holds. Entrance and exit effects apply after pose evaluation.
+
+One sequential decoder per active layer uses the largest fit requested by its base or keys. The compositor rescales that image for the current pose. Preview lookahead ranges from two through six frames based on pixel count. Speculative frames enter the bounded cache without being displayed ahead of the clock.

@@ -1,6 +1,6 @@
 # V1 scope and remaining checks
 
-The 2.2.0 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes four timed video layers, clip transitions, timeline trimming, a recent project gallery, motion blur, OpenGL export rendering, scene color grading, reduced JPEG previews, animated captions, motion curves, presets, route templates, automatic journeys, offline texture extension, batch export, camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, optional OpenGL scene rasterization, timeline caching, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
+The 2.3.0 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes four timed video layers with keyframes, draggable clip transitions, timeline zoom, timeline trimming, a recent project gallery, motion blur, OpenGL export rendering, scene color grading, reduced JPEG previews, animated captions, motion curves, presets, route templates, automatic journeys, offline texture extension, batch export, camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, optional OpenGL scene rasterization, timeline caching, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
 
 ## Qualification before production distribution
 

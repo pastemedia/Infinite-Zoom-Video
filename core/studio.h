@@ -39,12 +39,32 @@ struct Audio {
     QString file, hash;
     double trim = 0, delay = 0, gain = 0, fade = 0;
 };
+struct VideoKey {
+    int percent;
+    double x, y, scale, opacity;
+};
 struct VideoLayer {
     QString file, hash;
     int first = 0, last = 1;
     double trim = 0, x = .5, y = .5, scale = .5, opacity = 1;
     QString effect = "Cut";
     int transitionFrames = 0;
+    QList<VideoKey> motion{};
+    VideoKey at(double frame) const {
+        VideoKey a{0, x, y, scale, opacity};
+        double t = (frame - first) * 100 / qMax(1, last - first - 1);
+        for (auto b : motion) {
+            if (t <= b.percent) {
+                double u = qBound(0., (t - a.percent) / (b.percent - a.percent), 1.);
+                u *= u * (3 - 2 * u);
+                auto mix = [u](double l, double r) { return l + (r - l) * u; };
+                return {qRound(t), mix(a.x, b.x), mix(a.y, b.y), mix(a.scale, b.scale),
+                        mix(a.opacity, b.opacity)};
+            }
+            a = b;
+        }
+        return a;
+    }
     static QStringList effects() { return {"Cut", "Fade", "Wipe", "Slide", "Zoom"}; }
     static constexpr int limit = 4;
     bool active(int frame) const { return frame >= first && frame < last; }

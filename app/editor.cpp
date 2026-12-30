@@ -332,6 +332,7 @@ class Ribbon : public QWidget {
     std::function<void(int)> seek;
     double pos = 0;
     QList<VideoLayer> clips;
+    std::function<void(int, int)> transition;
     bool videoDrag = false;
     int videoTop = 53;
     std::function<void(int, int, int, int)> moveClip;
@@ -382,7 +383,7 @@ class Ribbon : public QWidget {
         setAccessibleName("Route timing and media tracks");
         setToolTip("Drop an MP4 or WebM here. Double-click a video lane to edit. Drag clips and "
                    "captions to move. Drag either end to trim. Hold Shift to snap to a "
-                   "scene boundary or playhead.");
+                   "scene boundary or playhead. Drag a gold tab to adjust both transitions.");
     }
     void mousePressEvent(QMouseEvent *e) override {
         videoDrag = false;
@@ -398,6 +399,13 @@ class Ribbon : public QWidget {
                 anchor = qRound(x);
                 double grip = qMin(7., (b - a) / 3);
                 handle = x <= a + grip ? -1 : x >= b - grip ? 1 : 0;
+                double fade = double(v.transitionFrames) * width() / total;
+                if (fade > 0 && e->position().y() - videoTop - i * 20 < 9) {
+                    if (qAbs(x - a - fade) <= 5)
+                        handle = -2;
+                    else if (qAbs(x - b + fade) <= 5)
+                        handle = 2;
+                }
                 return;
             }
         }
@@ -422,6 +430,15 @@ class Ribbon : public QWidget {
     void mouseMoveEvent(QMouseEvent *e) override {
         if (drag >= 0 && drag < (videoDrag ? clips.size() : titles.size())) {
             int first = qRound(original.first * total), last = qRound(original.second * total);
+            if (videoDrag && qAbs(handle) == 2) {
+                int cursor = qRound(e->position().x() * total / qMax(1, width()));
+                auto &clip = clips[drag];
+                clip.transitionFrames =
+                    qBound(1, handle < 0 ? cursor - first : last - cursor, (last - first) / 2);
+                setToolTip(QString("%1 · %2 frames").arg(clip.effect).arg(clip.transitionFrames));
+                update();
+                return;
+            }
             int delta = qRound((e->position().x() - anchor) * total / qMax(1, width()));
             if (e->modifiers() & Qt::ShiftModifier) {
                 int edge = handle > 0 ? last : first;
@@ -464,6 +481,11 @@ class Ribbon : public QWidget {
         if (videoDrag) {
             videoDrag = false;
             if (i < clips.size() && moveClip) {
+                if (qAbs(handle) == 2 && transition) {
+                    transition(i, clips[i].transitionFrames);
+                    update();
+                    return;
+                }
                 int first = clips[i].first, last = clips[i].last;
                 if (first != qRound(original.first * total) || last != qRound(original.second * total))
                     moveClip(i, first, last, handle);
@@ -548,6 +570,23 @@ class Ribbon : public QWidget {
                                              .arg(i + 1)
                                              .arg(video.effect, QFileInfo(video.file).fileName()),
                                          Qt::ElideMiddle, qMax(0, band.width() - 10)));
+            if (video.transitionFrames) {
+                int fade = qRound(double(video.transitionFrames) * width() / total);
+                for (int x : {band.left() + fade, band.right() + 1 - fade})
+                    p.fillRect(x - 3, bottom, 6, 7, QColor("#ffbd70"));
+            }
+            for (auto k : video.motion) {
+                double x =
+                    (video.first + (video.last - video.first - 1) * k.percent / 100.) * width() / total;
+                p.save();
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor("#6fffd2"));
+                p.drawPolygon(QPolygonF{{x - 4, bottom + 15.},
+                                        {x, bottom + 11.},
+                                        {x + 4, bottom + 15.},
+                                        {x, bottom + 19.}});
+                p.restore();
+            }
             bottom += 20;
         }
         p.setPen(QColor("#aab9ce"));
@@ -565,6 +604,18 @@ class Ribbon : public QWidget {
 };
 class Editor : public QMainWindow {
     Ribbon *ribbon = new Ribbon;
+    QScrollArea *trackView = new QScrollArea;
+    QComboBox *magnify = new QComboBox;
+    void fitTracks() {
+        int zoom = 1 << qMax(0, magnify->currentIndex());
+        trackView->setHorizontalScrollBarPolicy(zoom == 1 ? Qt::ScrollBarAlwaysOff
+                                                          : Qt::ScrollBarAlwaysOn);
+        trackView->setFixedHeight(
+            ribbon->height() + (zoom == 1 ? 0 : trackView->horizontalScrollBar()->sizeHint().height()));
+        ribbon->setFixedWidth(qMin(32000, qMax(1, trackView->viewport()->width()) * zoom));
+        trackView->horizontalScrollBar()->setValue(qRound(ribbon->pos * ribbon->width()) -
+                                                   trackView->viewport()->width() / 2);
+    }
     Project project;
     QList<Project> undo, redo;
     QString path;
@@ -934,6 +985,7 @@ class Editor : public QMainWindow {
         ribbon->fps = project.fps;
         ribbon->videoTop = project.audio.file.isEmpty() ? 53 : 92;
         ribbon->setFixedHeight(ribbon->videoTop + int(project.clips.size()) * 20 + 20);
+        fitTracks();
         ribbon->titles.clear();
         for (auto &c : project.captions)
             ribbon->titles.append(
@@ -1044,7 +1096,9 @@ class Editor : public QMainWindow {
             if (!elapsed.isValid() || edit)
                 return;
             int offset = 1;
-            for (; offset <= 2; offset++) {
+            // Limit speculative decoding by pixel cost and keep the audio clock authoritative.
+            int horizon = qBound(2, 3000000 / (size.width() * size.height()), 6);
+            for (; offset <= horizon; offset++) {
                 frame = timeline->value() + offset;
                 if (frame >= project.count()) {
                     if (project.mode != "Loop" && project.mode != "Ping-pong")
@@ -1054,7 +1108,7 @@ class Editor : public QMainWindow {
                 if (!frames.contains(frame, size))
                     break;
             }
-            if (offset > 2)
+            if (offset > horizon)
                 return;
         }
         needsFrame = false;
@@ -1127,7 +1181,8 @@ class Editor : public QMainWindow {
                         frames.insert(frame, item);
                     // Never present a speculative frame ahead of the audio clock.
                     if (ahead) {
-                        if (needsFrame)
+                        if (needsFrame ||
+                            (error.isEmpty() && !item.image.isNull() && elapsed.isValid()))
                             preview();
                         return;
                     }
@@ -1929,10 +1984,10 @@ class Editor : public QMainWindow {
         if (project.clips.size() != 3)
             return false;
         int start = project.clips.last().first;
-        auto drag = [&](double a, double b) {
+        auto drag = [&](double a, double b, int y = 48) {
             auto send = [&](QEvent::Type type, double at, Qt::MouseButton button,
                             Qt::MouseButtons buttons) {
-                QPointF point(at, ribbon->videoTop + 48);
+                QPointF point(at, ribbon->videoTop + y);
                 QMouseEvent event(type, point, ribbon->mapToGlobal(point), button, buttons,
                                   Qt::NoModifier);
                 QCoreApplication::sendEvent(ribbon, &event);
@@ -1952,6 +2007,18 @@ class Editor : public QMainWindow {
         history(true);
         history(true);
         history(true);
+        magnify->setCurrentIndex(2);
+        if (ribbon->width() < w * 2)
+            return false;
+        auto v = project.clips.first();
+        if (v.transitionFrames >= 2) {
+            double unit = double(ribbon->width()) / project.count();
+            drag((v.first + v.transitionFrames) * unit, (v.first + 1) * unit, 3);
+            if (project.clips.first().transitionFrames != 1)
+                return false;
+            history(true);
+        }
+        magnify->setCurrentIndex(0);
         return project.json() == initial;
     }
     bool motionSmoke(QString shot) {
@@ -2753,6 +2820,15 @@ class Editor : public QMainWindow {
                 seek(frame);
             }
         };
+        ribbon->transition = [this](int i, int frames) {
+            if (project.clips[i].transitionFrames == frames)
+                return;
+            stop();
+            change([&] {
+                project.clips[i].transitionFrames = frames;
+                project.validate();
+            });
+        };
         ribbon->moveClip = [this](int i, int first, int last, int handle) {
             stop();
             change([&] {
@@ -2882,7 +2958,13 @@ class Editor : public QMainWindow {
         };
         connect(mute, &QCheckBox::toggled, this, adjustVolume);
         connect(volume, &QSlider::valueChanged, this, adjustVolume);
-        layout->addWidget(ribbon);
+        trackView->setFrameShape(QFrame::NoFrame);
+        trackView->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        trackView->setWidget(ribbon);
+        layout->addWidget(trackView);
+        magnify->addItems({"Fit", "2×", "4×", "8×", "16×"});
+        magnify->setAccessibleName("Timeline zoom");
+        connect(magnify, &QComboBox::currentIndexChanged, this, [this] { fitTracks(); });
         ribbon->retime = [&](int i, int first, int last) {
             if (i < 0 || i >= project.captions.size())
                 return;
@@ -2895,12 +2977,13 @@ class Editor : public QMainWindow {
         ribbon->seek = [&](int x) {
             stop();
             edit = false;
-            timeline->setValue(project.count() * x / qMax(1, ribbon->width()));
+            timeline->setValue(qint64(project.count()) * x / qMax(1, ribbon->width()));
             request();
         };
         auto time = new QHBoxLayout;
         layout->addLayout(time);
         time->addWidget(heading("  TIMELINE   "));
+        time->addWidget(magnify);
         time->addWidget(timeline, 1);
         time->addWidget(clock);
         connect(timeline, &QSlider::sliderPressed, this, [&] { stop(); });
@@ -2934,8 +3017,13 @@ class Editor : public QMainWindow {
                 timeline->setValue(n % project.count());
             }
             int n = timeline->value(), fps = project.fps;
+            if (ribbon->width() !=
+                qMin(32000, trackView->viewport()->width() * (1 << magnify->currentIndex())))
+                fitTracks();
             if (ribbon->pos != double(n) / project.count()) {
                 ribbon->pos = double(n) / project.count();
+                if (magnify->currentIndex() > 0 && ribbon->drag < 0)
+                    trackView->ensureVisible(int(ribbon->pos * ribbon->width()), 0, 36, 0);
                 ribbon->update();
             }
             clock->setText(QString(" %1:%2:%3  ")

@@ -75,4 +75,24 @@ with tempfile.TemporaryDirectory() as temp:
                     [dict(base, effect='Unknown', transitionFrames=2)]]:
         save(invalid)
         run('validate', '--project', folder, code=2)
+    key = dict(percent=100, x=.8, y=.25, scale=.3, opacity=0)
+    moving = dict(clips[1], motion=[key])
+    save([clips[0], moving])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 9
+    save([dict(clips[0], effect='Fade', transitionFrames=4), moving])
+    run(folder, '--layers-test', '-platform', 'offscreen')
+    save([clips[0], moving])
+    animated = sequence('animated')
+    assert animated[0] == blue[0] and animated[-1] == red[-1]
+    assert animated[10] not in (blue[10], red[10])
+    package = root / 'animated.ozmp'
+    restored = root / 'motion.ozm'
+    run('package', '--project', folder, '--out', package)
+    run('unpack', '--project', package, '--out', restored)
+    assert json.loads(run('inspect', '--project', restored))['clips'][1]['motion'] == [key]
+    for keys in [[key, key], [dict(key, percent=0)], [dict(key, scale=0)], [dict(key, x=2)], []]:
+        save([dict(moving, motion=keys)])
+        run('validate', '--project', folder, code=2)
+    print('PASS: video keyframes, timeline zoom and transition handles')
     print('PASS: order, four transitions, four layers, deduplication, file drop, trim, move, undo and gallery')

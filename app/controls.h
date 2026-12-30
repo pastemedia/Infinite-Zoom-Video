@@ -414,6 +414,77 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
     form->addRow("Center Y (%)", y);
     form->addRow("Fit inside canvas (%)", scale);
     form->addRow("Opacity (%)", opacity);
+    auto motion = new QPushButton;
+    auto labelMotion = [&] { motion->setText(QString("Edit motion · %1 keys").arg(v.motion.size())); };
+    labelMotion();
+    form->addRow("Video keyframes", motion);
+    QObject::connect(motion, &QPushButton::clicked, &dialog, [&] {
+        QDialog d(&dialog);
+        d.setWindowTitle("Video keyframes");
+        auto layout = new QVBoxLayout(&d);
+        layout->addWidget(new QLabel(
+            "The layer settings define 0%. Motion eases between keys and holds after the last key."));
+        auto table = new QTableWidget(0, 5);
+        table->setHorizontalHeaderLabels({"Time %", "Center X %", "Center Y %", "Fit %", "Opacity %"});
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table->verticalHeader()->setDefaultSectionSize(38);
+        layout->addWidget(table);
+        auto append = [&](VideoKey k) {
+            int r = table->rowCount();
+            table->insertRow(r);
+            table->setCellWidget(r, 0, number(k.percent, 1, 100, 0));
+            table->setCellWidget(r, 1, number(k.x * 100, 0, 100));
+            table->setCellWidget(r, 2, number(k.y * 100, 0, 100));
+            table->setCellWidget(r, 3, number(k.scale * 100, 5, 100));
+            table->setCellWidget(r, 4, number(k.opacity * 100, 0, 100));
+            table->setCurrentCell(r, 0);
+            table->scrollToBottom();
+        };
+        for (auto k : v.motion)
+            append(k);
+        auto bar = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        auto add = bar->addButton("Add key", QDialogButtonBox::ActionRole);
+        auto del = bar->addButton("Remove row", QDialogButtonBox::ActionRole);
+        layout->addWidget(bar);
+        auto value = [&](int r, int c) {
+            return static_cast<QDoubleSpinBox *>(table->cellWidget(r, c))->value();
+        };
+        QObject::connect(add, &QPushButton::clicked, &d, [&] {
+            if (table->rowCount() >= 100)
+                return;
+            int time = 100;
+            while (time > 0) {
+                bool taken = false;
+                for (int i = 0; i < table->rowCount(); ++i)
+                    taken |= value(i, 0) == time;
+                if (!taken)
+                    break;
+                time = time > 10 ? time - 10 : time - 1;
+            }
+            append({qMax(1, time), x->value() / 100, y->value() / 100, scale->value() / 100,
+                    opacity->value() / 100});
+        });
+        QObject::connect(del, &QPushButton::clicked, &d,
+                         [&] { table->removeRow(table->currentRow()); });
+        QObject::connect(bar, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+        QObject::connect(bar, &QDialogButtonBox::accepted, &d, [&] {
+            QMap<int, VideoKey> keys;
+            for (int r = 0; r < table->rowCount(); ++r) {
+                int at = int(value(r, 0));
+                if (keys.contains(at)) {
+                    QMessageBox::warning(&d, "Duplicate time", "Choose a distinct time for each key.");
+                    return;
+                }
+                keys.insert(at, {at, value(r, 1) / 100, value(r, 2) / 100, value(r, 3) / 100,
+                                 value(r, 4) / 100});
+            }
+            v.motion = keys.values();
+            labelMotion();
+            d.accept();
+        });
+        d.resize(690, 370);
+        d.exec();
+    });
     auto effect = new QComboBox;
     effect->addItems(VideoLayer::effects());
     effect->setCurrentText(v.effect);

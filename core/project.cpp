@@ -91,8 +91,11 @@ Obj Project::json(QString root) const {
         sound["second"] =
             Obj{{"uri", ref(backing.file)}, {"sha256", backing.hash}, {"trim", backing.trim},
                 {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
-    bool layered = clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
-    Obj result{{"schemaVersion", layered                     ? 8
+    bool keyed =
+        std::any_of(clips.cbegin(), clips.cend(), [](const auto &v) { return !v.motion.empty(); });
+    bool layered = keyed || clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
+    Obj result{{"schemaVersion", keyed                       ? 9
+                                 : layered                   ? 8
                                  : shutter || !clips.empty() ? 7
                                  : !backing.file.isEmpty()   ? 6
                                  : graded                    ? 5
@@ -120,6 +123,16 @@ Obj Project::json(QString root) const {
         if (layered) {
             clip["effect"] = video.effect;
             clip["transitionFrames"] = video.transitionFrames;
+            if (!video.motion.empty()) {
+                Arr keys;
+                for (const auto &k : video.motion)
+                    keys.append(Obj{{"percent", k.percent},
+                                    {"x", k.x},
+                                    {"y", k.y},
+                                    {"scale", k.scale},
+                                    {"opacity", k.opacity}});
+                clip["motion"] = keys;
+            }
             layers.append(clip);
         } else
             result["video"] = clip;
@@ -136,6 +149,13 @@ void Project::validate() const {
           "Invalid canvas or timing");
     check(clips.size() <= VideoLayer::limit, "Use up to four video layers");
     for (const auto &video : clips) {
+        int prior = 0;
+        for (const auto &k : video.motion) {
+            check(k.percent > prior && k.percent <= 100 && k.x >= 0 && k.x <= 1 && k.y >= 0 &&
+                      k.y <= 1 && k.scale >= .05 && k.scale <= 1 && k.opacity >= 0 && k.opacity <= 1,
+                  "Invalid video keyframe. Use increasing positions from 1 to 100 percent.");
+            prior = k.percent;
+        }
         check(VideoLayer::effects().contains(video.effect) &&
                   (video.effect == "Cut"
                        ? video.transitionFrames == 0
@@ -226,7 +246,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 8, "Unsupported project format");
+    check(schema >= 1 && schema <= 9, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -245,7 +265,7 @@ Project Project::parse(const Obj &o, QDir d) {
     }
     if (o.contains("video") || o.contains("clips")) {
         const bool layered = o.contains("clips");
-        check(layered ? (schema == 8 && !o.contains("video") && o["clips"].isArray()) : schema == 7,
+        check(layered ? (schema >= 8 && !o.contains("video") && o["clips"].isArray()) : schema == 7,
               "Invalid video schema");
         auto layers = layered ? o["clips"].toArray() : Arr{o["video"]};
         check(!layers.isEmpty() && layers.size() <= VideoLayer::limit,
@@ -261,6 +281,16 @@ Project Project::parse(const Obj &o, QDir d) {
                                       v["scale"].toDouble(-1), v["opacity"].toDouble(-1),
                                       layered ? v["effect"].toString() : QString("Cut"),
                                       layered ? v["transitionFrames"].toInt(-1) : 0});
+            if (v.contains("motion")) {
+                auto keys = v["motion"].toArray();
+                check(schema == 9 && !keys.empty() && keys.size() <= 100, "Invalid video motion track");
+                for (auto item : keys) {
+                    auto k = item.toObject();
+                    p.clips.last().motion.append(VideoKey{k["percent"].toInt(-1), k["x"].toDouble(-1),
+                                                          k["y"].toDouble(-1), k["scale"].toDouble(-1),
+                                                          k["opacity"].toDouble(-1)});
+                }
+            }
         }
     }
     for (auto title : o["captions"].toArray()) {

@@ -1,3 +1,9 @@
+# 2.3.0 • Video motion and timeline zoom
+
+- Animate layer center, fit and opacity with eased keys at percentages of the clip duration.
+- Adjust entrance and exit timing with gold timeline tabs. Zoom the tracks and follow the playhead.
+- Prepare up to six future frames at smaller preview sizes while keeping the audio clock in control.
+
 # 2.2.0 • Layered video and project gallery
 
 - Stack four silent clips with independent timing, placement and entrance and exit effects.

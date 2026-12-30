@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.2.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.2.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.3.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.3.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.2.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.3.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -34,9 +34,13 @@ Choose **Blur 90°**, **180°** or **360°** for increasingly long camera exposu
 
 Choose **Journey → Render exports with OpenGL** or pass `--gpu` to render or batch. The isolated graphics worker rasterizes the artwork layers and returns full-size frames for checkpointing and software encoding. If the first frame fails the worker switches to CPU rendering. Later errors stop the job. Resume with the same renderer or use a new output path. A software graphics driver may be slower. This option is off by default.
 
+Double-click a clip and choose **Edit motion**. The layer’s center, fit and opacity set its starting pose. Choose **Add key** and enter a time from 1 to 100% of the clip. Set the new center, fit and opacity, then confirm with **OK** and **Save**. Keys sort by time. Motion eases between keys and holds after the final key. Moving or trimming the clip retains the relative timing. Green diamonds mark the keys.
+
+Choose **2×** through **16×** beside Timeline for finer editing. Scroll horizontally to pan or choose **Fit** to see everything. The slider still covers the whole project. For any transition except Cut, drag either gold tab at the top of the strip to adjust both ends together. Undo restores the previous duration.
+
 Press **Ctrl+Shift+O** to browse thumbnails of up to 12 recent projects. Clear history removes the local list and leaves projects on disk.
 
-A single Cut clip or blur requires version 2.1 or later. Stacked clips and transition effects require 2.2. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
+A single Cut clip or blur requires version 2.1 or later. Stacked clips and transition effects require 2.2. Video keyframes require 2.3. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
 
 ## Scene color
 

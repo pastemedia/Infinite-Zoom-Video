@@ -739,9 +739,14 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
     }
     for (int i = 0; i < pr.clips.size(); ++i) {
         const auto &v = pr.clips[i];
-        if (!v.active(int(frame)) || v.opacity <= 0)
+        if (!v.active(int(frame)))
             continue;
-        auto layer = readers.at(i).read(v, pr.fps, int(frame) - v.first, size, cacheVideo);
+        auto pose = v.at(frame);
+        // Decode at a fixed size so keyframes never restart a sequential decoder.
+        auto source = v;
+        for (const auto &k : v.motion)
+            source.scale = qMax(source.scale, k.scale);
+        auto layer = readers.at(i).read(source, pr.fps, int(frame) - v.first, size, cacheVideo);
         const auto ease = [](double t) {
             t = qBound(0., t, 1.);
             return t * t * (3 - 2 * t);
@@ -752,10 +757,10 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
             leave = ease((v.last - frame - .5) / v.transitionFrames);
         }
         double amount = enter * leave;
-        QRectF box(QPointF(), layer.size());
-        box.moveCenter({size.width() * v.x, size.height() * v.y});
+        QRectF box(QPointF(), QSizeF(layer.size()) * (pose.scale / source.scale));
+        box.moveCenter({size.width() * pose.x, size.height() * pose.y});
         QPainter painter(&out);
-        painter.setOpacity(v.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
+        painter.setOpacity(pose.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
         if (v.effect == "Wipe")
             painter.setClipRect(QRectF(box.left() + box.width() * (1 - leave), box.top(),
                                        box.width() * amount, box.height()));
@@ -765,6 +770,8 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
             auto center = box.center();
             box.setSize(box.size() * (.65 + .35 * amount));
             box.moveCenter(center);
+        }
+        if (v.effect == "Zoom" || !v.motion.empty()) {
             painter.setRenderHint(QPainter::SmoothPixmapTransform);
             painter.drawImage(box, layer);
         } else
