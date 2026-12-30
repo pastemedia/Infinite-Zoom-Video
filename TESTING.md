@@ -21,14 +21,14 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.13.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.14.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
 Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.13.0" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.14.0" Journey
 ```
 
 ## Narration monitoring
@@ -122,3 +122,7 @@ Check the incoming control on one key while keeping the outgoing control and ano
 Core tests cover project and template round trips, invalid camera fields, reverse phase, repeated shutter samples, parallax and all three gateway transitions. The Windows installer test packages and reopens the installed Endless demo, then compares PNG hashes across two outward cycles. To check the panel manually, open Endless, press Ctrl+Shift+K, choose Spiral out, set two cycles and preview. Cancel should leave the project untouched. Apply should reverse travel and repeat at six seconds.
 
 At 640×360 with the draft worker, mean absolute byte differences across frames 0, 96 and 192 were 6.09, 6.87 and 5.82 against adjacent averages of 6.17, 6.84 and 5.83. Frame 288 matched frame zero exactly. These measurements describe the bundled example only.
+
+## Visual editor
+
+The demos CTest opens the six example thumbnails through the image worker and checks the Endless timeline rows and artwork icons. The installer test captures demos.png using the installed examples. For a manual check, start a new project and drop several supported artwork files onto the canvas. Confirm the scene order, search and clear the filter, reorder scenes and verify matching timeline images. Switch to outward travel for two cycles and zoom the timeline. Verify the sequence repeats in reverse order. Hover over icon buttons and use Tab to check focus.

@@ -411,6 +411,8 @@ class Ribbon : public QWidget {
   public:
     QList<double> ends;
     QStringList labels;
+    QList<int> sceneRows;
+    QListWidget *scenes = nullptr;
     std::function<void(int)> seek;
     double pos = 0;
     QList<VideoLayer> clips;
@@ -629,11 +631,21 @@ class Ribbon : public QWidget {
             QRect rect(left + 1, 4, right - left - 2, 36);
             if (rect.width() > 1) {
                 p.setPen(Qt::NoPen);
-                p.setBrush(i % 2 ? QColor("#304758") : QColor("#284e50"));
-                p.drawRoundedRect(rect, 4, 4);
-                p.setPen(QColor("#d8f4ec"));
-                p.drawText(rect, Qt::AlignCenter,
-                           fontMetrics().elidedText(labels[i], Qt::ElideRight, rect.width() - 8));
+                bool active = pos * width() >= left && pos * width() < right;
+                p.setBrush(QColor(active ? "#493d81" : i % 2 ? "#293348" : "#2e2d44"));
+                p.drawRoundedRect(rect, 5, 5);
+                auto item = scenes ? scenes->item(sceneRows.value(i, -1)) : nullptr;
+                auto area = rect.adjusted(6, 0, -6, 0);
+                if (item && rect.width() >= 135 && !item->icon().isNull()) {
+                    cover(p, QRect(rect.x() + 3, rect.y() + 3, 54, 30), item->icon().pixmap(104, 64));
+                    area.setLeft(rect.left() + 64);
+                }
+                p.setPen(QColor("#e6e9ff"));
+                auto text = labels[i];
+                if (item && area.width() > 145)
+                    text = item->text() + "   ·   " + text.section("·", -1).trimmed();
+                p.drawText(area, Qt::AlignCenter,
+                           fontMetrics().elidedText(text, Qt::ElideRight, area.width()));
             }
             left = right;
         }
@@ -777,6 +789,7 @@ class Editor : public QMainWindow {
     bool dirty = false, syncing = false, edit = true, needsFrame = false;
     QListWidget *list = new QListWidget;
     Canvas *canvas = new Canvas;
+    Welcome *welcome = new Welcome;
     QSlider *timeline = new QSlider(Qt::Horizontal);
     QLabel *clock = new QLabel, *title = new QLabel, *routeInfo = new QLabel;
     QComboBox *mode = new QComboBox, *route = new QComboBox, *transition = new QComboBox,
@@ -910,6 +923,9 @@ class Editor : public QMainWindow {
         }
         elapsed.invalidate();
         play->setText("Play");
+        play->setAccessibleName("Play");
+        play->setToolTip("Play (Space)");
+        play->setIcon(glyph("Play", "#ffffff"));
     }
     void request() {
         if (canvas->layer >= 0 && (edit || elapsed.isValid() || timeline->value() != selectedFrame))
@@ -1041,8 +1057,14 @@ class Editor : public QMainWindow {
         if (row() < 0 || syncing)
             return;
         int first = qMax(0, list->indexAt(QPoint(3, 3)).row());
-        int end = qMin(list->count(), first + list->viewport()->height() / 45 + 5);
-        for (int i = first; i < end; ++i) {
+        // Include offscreen rows when a short route fits in the timeline.
+        if (list->count() <= 16)
+            first = 0;
+        int remaining = list->count() <= 16 ? 16 : list->viewport()->height() / 70 + 5;
+        for (int i = first; i < list->count() && remaining; ++i) {
+            if (list->count() > 16 && list->isRowHidden(i))
+                continue;
+            --remaining;
             auto item = list->item(i);
             if (!item->icon().isNull() || item->data(Qt::UserRole).toBool())
                 continue;
@@ -1051,6 +1073,7 @@ class Editor : public QMainWindow {
             auto key = file + "|" + QString::number(info.lastModified().toMSecsSinceEpoch());
             if (auto found = icons.object(key)) {
                 item->setIcon(QPixmap::fromImage(*found));
+                ribbon->update();
                 continue;
             }
             if (pending.size() >= 2 || pending.contains(key))
@@ -1158,7 +1181,12 @@ class Editor : public QMainWindow {
             auto item =
                 new QListWidgetItem(QString("%1    %2").arg(++n, 2, 10, QChar('0')).arg(label), list);
             item->setToolTip(f);
-            item->setSizeHint({145, 58});
+            item->setSizeHint({145, 78});
+            int layers = 1 + project.scenes[s.scene].overlays.size();
+            item->setData(Qt::UserRole + 1, QString("%1  ·  %2 %3")
+                                                .arg(QFileInfo(f).suffix().toUpper())
+                                                .arg(layers)
+                                                .arg(layers == 1 ? "layer" : "layers"));
             if (!QFileInfo::exists(f))
                 item->setText("Missing • " + QFileInfo(f).fileName());
         }
@@ -1172,6 +1200,8 @@ class Editor : public QMainWindow {
     void sync() {
         invalidateFrames();
         syncing = true;
+        welcome->setVisible(steps().isEmpty());
+        canvas->setVisible(!steps().isEmpty());
         title->setText(path.isEmpty() ? "Untitled journey" : QFileInfo(path).baseName());
         setWindowTitle(title->text() + (dirty ? " *" : "") + "  |  Omega Infinite Zoom Studio");
         timeline->setRange(0, project.count() - 1);
@@ -1211,6 +1241,7 @@ class Editor : public QMainWindow {
         } else
             canvas->image = {};
         ribbon->labels.clear();
+        ribbon->sceneRows.clear();
         ribbon->ends.clear();
         ribbon->markers.clear();
         ribbon->drag = -1;
@@ -1232,6 +1263,7 @@ class Editor : public QMainWindow {
             Route r(project);
             double last = 0;
             auto append = [&](int i, double end) {
+                ribbon->sceneRows << i;
                 ribbon->labels << QString("%1  ·  %2s")
                                       .arg(i + 1, 2, 10, QChar('0'))
                                       .arg((end - last) * project.seconds, 0, 'f', 1);
@@ -1475,11 +1507,18 @@ class Editor : public QMainWindow {
         paths.prepend(file);
         recent.setValue("projects", paths.mid(0, 12));
     }
-    bool gallery(QString shot = {}) {
+    bool gallery(QString shot = {}, bool demos = false) {
         stop();
         const bool testing = !shot.isEmpty();
         auto paths = recent.value("projects").toStringList().mid(0, 12);
-        if (testing) {
+        if (demos) {
+            paths.clear();
+            auto root = QCoreApplication::applicationDirPath() + "/examples/";
+            if (!QDir(root).exists())
+                root = "examples/";
+            for (auto name : {"Endless", "Journey", "InfiniteBook", "Five", "Canal", "Window"})
+                paths.append(root + name + ".ozm");
+        } else if (testing) {
             paths = {path};
             for (auto demo : {"Window", "Canal", "InfiniteBook", "Journey", "Five"}) {
                 auto demoPath = QDir("examples").absoluteFilePath(QString(demo) + ".ozm");
@@ -1488,11 +1527,12 @@ class Editor : public QMainWindow {
             }
         }
         QDialog dialog(this);
-        dialog.setWindowTitle("Recent projects");
-        dialog.resize(840, 540);
+        dialog.setWindowTitle(demos ? "Open demo" : "Recent projects");
+        dialog.resize(820, 492);
         auto layout = new QVBoxLayout(&dialog);
-        auto title = new QLabel(paths.isEmpty() ? "Open a project to start your recent list."
-                                                : "RECENT PROJECTS");
+        auto title = new QLabel(demos             ? "EXPLORE DEMOS"
+                                : paths.isEmpty() ? "Open a project to start your recent list."
+                                                  : "RECENT PROJECTS");
         title->setObjectName("heading");
         layout->addWidget(title);
         auto grid = new QListWidget;
@@ -1500,8 +1540,8 @@ class Editor : public QMainWindow {
         grid->setMovement(QListView::Static);
         grid->setResizeMode(QListView::Adjust);
         grid->setIconSize({238, 134});
-        grid->setGridSize({262, 184});
-        grid->setAccessibleName("Recent project thumbnails");
+        grid->setGridSize({262, 191});
+        grid->setAccessibleName(demos ? "Demo thumbnails" : "Recent project thumbnails");
         layout->addWidget(grid);
         auto bar = new QHBoxLayout;
         layout->addLayout(bar);
@@ -1509,6 +1549,11 @@ class Editor : public QMainWindow {
         auto browse = new QPushButton("Browse…");
         auto open = new QPushButton("Open selected");
         open->setObjectName("accent");
+        clear->setVisible(!demos);
+        browse->setVisible(!demos);
+        open->setIcon(glyph("Open", "#ffffff"));
+        if (demos)
+            open->setText("Open demo");
         clear->setEnabled(!paths.isEmpty());
         open->setEnabled(!paths.isEmpty());
         bar->addWidget(clear);
@@ -1541,12 +1586,14 @@ class Editor : public QMainWindow {
             auto file = paths.at(i);
             auto label = QFileInfo(file).fileName() == "project.json" ? QFileInfo(file).dir().dirName()
                                                                       : QFileInfo(file).fileName();
+            if (demos)
+                label = QFileInfo(file).completeBaseName();
             auto item = new QListWidgetItem(label, grid);
             item->setToolTip(file);
             QPixmap blank(238, 134);
             blank.fill(QColor("#273446"));
             item->setIcon(blank);
-            assets.start([this, view, cancelled, i, file, testing, shot, captured] {
+            assets.start([this, view, cancelled, i, file, testing, shot, captured, demos] {
                 if (cancelled->load())
                     return;
                 QImage image;
@@ -1555,6 +1602,11 @@ class Editor : public QMainWindow {
                     auto p = Project::read(file);
                     auto size = QSize(p.w, p.h).scaled(476, 268, Qt::KeepAspectRatio);
                     int frame = p.clips.empty() ? 0 : p.clips.first().first;
+                    // These journeys share the same opening artwork.
+                    if (demos && QFileInfo(file).completeBaseName() == "Journey")
+                        frame = p.count() / 2;
+                    if (demos && QFileInfo(file).completeBaseName() == "Five")
+                        frame = 3 * p.count() / 4;
                     image = ImagePipe::frame(p, frame, size, true);
                     info = QString("%1 × %2   •   %3 s").arg(p.w).arg(p.h).arg(p.seconds);
                 } catch (const std::exception &) {
@@ -1562,17 +1614,22 @@ class Editor : public QMainWindow {
                 }
                 QMetaObject::invokeMethod(
                     this,
-                    [view, cancelled, i, file, image, info, testing, shot, captured] {
+                    [view, cancelled, i, file, image, info, testing, shot, captured, demos] {
                         if (cancelled->load() || !view)
                             return;
                         auto item = view->item(i);
                         if (!image.isNull())
                             item->setIcon(QPixmap::fromImage(image));
                         item->setToolTip(file + "\n" + info);
+                        if (demos)
+                            item->setText(item->text() + "\n" + info);
+                        if (testing && image.isNull())
+                            view->setProperty("missingPreview", true);
                         if (testing && i + 1 == view->count()) {
                             auto win = view->window();
-                            *captured =
-                                !image.isNull() && !QFileInfo::exists(shot) && win->grab().save(shot);
+                            *captured = (!demos || !view->property("missingPreview").toBool()) &&
+                                        !image.isNull() && !QFileInfo::exists(shot) &&
+                                        win->grab().save(shot);
                             win->close();
                         }
                     },
@@ -1586,10 +1643,10 @@ class Editor : public QMainWindow {
         int result = dialog.exec();
         cancelled->store(true);
         if (result == QDialog::Accepted && !selected.isEmpty())
-            load(selected);
+            load(selected, demos);
         return *captured;
     }
-    void load(QString f) {
+    void load(QString f, bool demo = false) {
         if (f.isEmpty() || !discard())
             return;
         guard([&] {
@@ -1617,9 +1674,10 @@ class Editor : public QMainWindow {
             stop();
             ++generation;
             project = p;
-            path = dir;
+            path = demo ? QString() : dir;
             dirty = recover;
-            remember(f);
+            if (!demo)
+                remember(f);
             edit = true;
             undo.clear();
             redo.clear();
@@ -2230,6 +2288,20 @@ class Editor : public QMainWindow {
         history(false);
         return project.json() == after;
     }
+    bool demoSmoke(QString shot) {
+        QTemporaryDir tmp;
+        if (shot.isEmpty())
+            shot = tmp.filePath("demos.png");
+        if (!gallery(shot, true))
+            return false;
+        if (play->icon().isNull() || exportButton->icon().isNull() ||
+            ribbon->sceneRows.size() != ribbon->ends.size())
+            return false;
+        for (int i : ribbon->sceneRows)
+            if (!list->item(i) || list->item(i)->icon().isNull())
+                return false;
+        return !ribbon->sceneRows.empty();
+    }
     bool gallerySmoke(const QString &shot) { return !shot.isEmpty() && gallery(shot); }
     bool layersSmoke(QString shot) {
         if (project.clips.size() != 2)
@@ -2556,10 +2628,29 @@ class Editor : public QMainWindow {
         layout->addLayout(top);
         auto button = [&](QBoxLayout *l, QString name, auto fun, QString key = "") {
             auto b = new QPushButton(name);
+            b->setAccessibleName(name);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setIcon(glyph(name, name == "Export" || name == "Import artwork" || name == "Play"
+                                       ? "#ffffff"
+                                       : "#c4cce4"));
+            b->setToolTip(name);
+            if (name == "Up" || name == "Down" || name == "Remove") {
+                b->setText({});
+                b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            }
+            if (name == "Play")
+                b->setObjectName("accent");
+            if (name == "Endless…")
+                b->setObjectName("camera");
+            if (name == "Undo" || name == "Redo" || name == "Save as" || name == "Package" ||
+                name == "Recent") {
+                b->setText({});
+                b->setFixedWidth(36);
+            }
             l->addWidget(b);
             connect(b, &QPushButton::clicked, this, fun);
             if (!key.isEmpty()) {
-                b->setToolTip(key);
+                b->setToolTip(name + " (" + key + ")");
                 auto shortcut = new QShortcut(QKeySequence(key), this);
                 connect(shortcut, &QShortcut::activated, b, &QPushButton::click);
             }
@@ -2570,9 +2661,14 @@ class Editor : public QMainWindow {
             l->setObjectName("heading");
             return l;
         };
-        top->addWidget(heading("  Ω   INFINITE ZOOM   "));
+        auto logo = new QLabel;
+        logo->setPixmap(glyph("Endless…", "#bbabff").pixmap(32, 32));
+        top->addWidget(logo);
+        top->addWidget(heading("INFINITE ZOOM   "));
+        title->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         top->addWidget(title);
         title->setMaximumWidth(180);
+        top->setStretchFactor(title, 1);
         top->addStretch();
         button(
             top, "New",
@@ -2775,6 +2871,7 @@ class Editor : public QMainWindow {
         auto left = new QWidget;
         split->addWidget(left);
         auto nav = new QVBoxLayout(left);
+        nav->setSpacing(5);
         nav->addWidget(heading("SCENES"));
         auto routes = new QHBoxLayout;
         nav->addLayout(routes);
@@ -2794,11 +2891,15 @@ class Editor : public QMainWindow {
             if (!syncing)
                 change([&] { project.active = s; }, true, 0);
         });
-        list->setIconSize({76, 46});
+        ribbon->scenes = list;
+        list->setItemDelegate(new SceneCard(list));
+        list->setMouseTracking(true);
+        list->setIconSize({104, 64});
         list->setUniformItemSizes(true);
         nav->addWidget(list, 1);
         auto search = new QLineEdit;
         search->setPlaceholderText("Find a scene…");
+        search->addAction(glyph("Search"), QLineEdit::LeadingPosition);
         search->setClearButtonEnabled(true);
         nav->insertWidget(2, search);
         connect(search, &QLineEdit::textChanged, this, [&](QString term) {
@@ -2824,14 +2925,14 @@ class Editor : public QMainWindow {
                 sync();
             }
         });
-        button(
-            nav, "+   Import artwork",
+        auto importButton = button(
+            nav, "Import artwork",
             [&] {
                 auto files = QFileDialog::getOpenFileNames(this, "Import in order", {}, filters);
                 addFiles(files);
             },
-            "Ctrl+I")
-            ->setObjectName("accent");
+            "Ctrl+I");
+        importButton->setObjectName("accent");
         auto actions = new QHBoxLayout;
         nav->addLayout(actions);
         for (int dir : {-1, 1})
@@ -2848,7 +2949,9 @@ class Editor : public QMainWindow {
                     change([&] { steps().removeAt(row()); }, true);
             },
             "Delete");
-        button(nav, "Reuse scene", [&] {
+        auto sceneTools = new QHBoxLayout;
+        nav->addLayout(sceneTools);
+        button(sceneTools, "Reuse scene", [&] {
             QStringList labels, ids;
             for (auto &s : project.scenes) {
                 labels << QString::number(ids.size() + 1) + "  " + QFileInfo(s.file).fileName();
@@ -2859,23 +2962,11 @@ class Editor : public QMainWindow {
             if (k >= 0)
                 change([&] { steps().append(Step{ids[k]}); }, true, steps().size());
         });
-        button(nav, "Route map", [&] { graph(); });
-        button(nav, "Check quality", [&] { review(); });
-        button(nav, "Open demo", [&] {
-            auto choice = QInputDialog::getItem(
-                this, "Examples", "Choose an illustration",
-                {"Journey", "Endless", "InfiniteBook", "Five", "Canal", "Window"}, 0, false);
-            if (choice.isEmpty())
-                return;
-            auto root = QCoreApplication::applicationDirPath() + "/examples/";
-            if (!QDir(root).exists())
-                root = "examples/";
-            load(root + choice + ".ozm");
-            if (path == root + choice + ".ozm") {
-                path.clear();
-                sync();
-            }
-        });
+        button(sceneTools, "Route map", [&] { graph(); });
+        auto more = new QHBoxLayout;
+        nav->addLayout(more);
+        button(more, "Check quality", [&] { review(); });
+        auto demosButton = button(more, "Open demo", [this] { gallery({}, true); });
         auto center = new QWidget;
         auto mid = new QVBoxLayout(center);
         split->addWidget(center);
@@ -2884,6 +2975,25 @@ class Editor : public QMainWindow {
         bar->addWidget(heading("COMPOSITION"));
         bar->addStretch();
         bar->addWidget(routeInfo);
+        welcome->importFiles = [this](QStringList files) { addFiles(files); };
+        mid->addWidget(welcome, 1);
+        auto start = new QVBoxLayout(welcome);
+        start->addStretch(3);
+        auto prompt = new QLabel("Create a zoom journey");
+        prompt->setStyleSheet("background:transparent;font-size:21px;font-weight:600;color:#f1edff;");
+        start->addWidget(prompt, 0, Qt::AlignHCenter);
+        auto hint = new QLabel("Drop artwork here or explore a layered example.");
+        hint->setStyleSheet("background:transparent;color:#b9bfd3;padding-bottom:10px;");
+        start->addWidget(hint, 0, Qt::AlignHCenter);
+        auto quick = new QHBoxLayout;
+        start->addLayout(quick);
+        quick->addStretch();
+        button(quick, "Import artwork", [importButton] {
+            importButton->click();
+        })->setObjectName("accent");
+        button(quick, "Open demo", [demosButton] { demosButton->click(); });
+        quick->addStretch();
+        start->addStretch(2);
         mid->addWidget(canvas, 1);
         canvas->commit = [&](Step s) { change([&] { steps()[row()] = s; }); };
         auto transport = new QHBoxLayout;
@@ -2909,6 +3019,9 @@ class Editor : public QMainWindow {
                 startAudio();
                 elapsed.start();
                 play->setText("Pause");
+                play->setAccessibleName("Pause");
+                play->setToolTip("Pause (Space)");
+                play->setIcon(glyph("Pause", "#ffffff"));
                 request();
             },
             "Space");
@@ -2931,25 +3044,27 @@ class Editor : public QMainWindow {
         button(transport, "Endless…", [&] {
             endlessCamera();
         })->setToolTip("Pan, zoom, parallax and looping (Ctrl+Shift+K)");
-        button(transport, "Check loop", [&] { checkLoop(); });
+        auto loop = button(transport, "Check loop", [&] { checkLoop(); });
+        loop->setText({});
+        loop->setFixedWidth(34);
         transport->addStretch();
         bar->insertWidget(1, qualityInfo);
         quality->addItems({"Auto", "540p proxy", "720p proxy", "Full"});
-        transport->addWidget(quality);
+        bar->insertWidget(2, quality);
         connect(quality, &QComboBox::currentIndexChanged, this, [&] {
             invalidateFrames();
             request();
         });
         auto scroll = new QScrollArea;
         scroll->setMinimumWidth(270);
-        left->setMinimumWidth(205);
+        left->setMinimumWidth(qMax(240, nav->minimumSize().width()));
         split->setChildrenCollapsible(false);
         scroll->setWidgetResizable(true);
         auto inspector = new QWidget;
         scroll->setWidget(inspector);
         split->addWidget(scroll);
-        split->setSizes({235, 760, 300});
-        split->setHandleWidth(5);
+        split->setSizes({260, 740, 295});
+        split->setHandleWidth(4);
         split->setStretchFactor(1, 1);
         auto spaces = new QComboBox;
         spaces->setAccessibleName("Workspace");
@@ -2960,7 +3075,7 @@ class Editor : public QMainWindow {
             left->setVisible(mode != 2);
             scroll->setVisible(mode == 0);
             if (mode == 0)
-                split->setSizes({235, 760, 300});
+                split->setSizes({260, 740, 295});
             if (mode == 1)
                 split->setSizes({350, 940, 0});
         });
@@ -3482,7 +3597,7 @@ class Editor : public QMainWindow {
         refresh();
         if (!file.isEmpty())
             load(file);
-        note("Import artwork or open a demo. Space plays the journey. F returns to portal editing.");
+        note("Ctrl+N creates a project. Space plays the journey. F returns to portal editing.");
     }
 };
 } // namespace oz
@@ -3509,24 +3624,30 @@ int main(int argc, char **argv) {
     app.setApplicationName("Omega Infinite Zoom Studio");
     app.setStyle("Fusion");
     app.setStyleSheet(R"(
- QWidget{background:#171c24;color:#dce4ed;font-size:13px;}
- QSplitter::handle{background:#0f141c;}
- QSplitter::handle:hover{background:#3a887e;}
- QMenuBar{padding:2px;background:#11161c;}
- QMenuBar::item:selected{background:#24534f;}
+ QWidget{background:#151722;color:#dce4ed;font-size:13px;}
+ QSplitter::handle{background:#0b0d15;}
+ QSplitter::handle:hover{background:#8677e0;}
+ QMenuBar{padding:2px;background:#10121c;}
+ QMenuBar::item:selected{background:#493d81;}
  QToolTip{background:#253447;color:#f0f6fc;padding:6px;border:1px solid #47627a;}
- QLineEdit,QTableWidget{background:#121820;padding:5px;border:1px solid #354150;border-radius:4px;}
- QComboBox QAbstractItemView::item:selected,QMenu::item:selected{background:#24534f;}
- QMenu::item{padding:6px 25px 6px 12px;} QPushButton:focus,QComboBox:focus,QLineEdit:focus,QDoubleSpinBox:focus{border:1px solid #65dfcc;}
- QLabel#heading{color:#71e3d6;font-weight:700;font-size:12px;letter-spacing:1px;padding:7px 0;}
- QPushButton,QComboBox,QDoubleSpinBox{background:#29323e;padding:7px;border-radius:5px;border:1px solid #354150;}
- QPushButton:hover{background:#3c4a59;}QPushButton#accent{background:#54decb;color:#092321;font-weight:bold;}
+ QLineEdit,QTableWidget{background:#121820;padding:5px;border:1px solid #34394c;border-radius:4px;}
+ QComboBox QAbstractItemView::item:selected,QMenu::item:selected{background:#493d81;}
+ QMenu::item{padding:6px 25px 6px 12px;} QPushButton:focus,QComboBox:focus,QLineEdit:focus,QDoubleSpinBox:focus{border:1px solid #b8aaff;}
+ QLabel#heading{color:#b9abff;font-weight:700;font-size:12px;letter-spacing:1px;padding:7px 0;}
+ QPushButton,QComboBox,QDoubleSpinBox,QSpinBox{background:#222634;padding:6px;border-radius:6px;border:1px solid #34394c;}
+ QPushButton:hover{background:#3c4a59;}QPushButton#accent{background:#7055df;color:#ffffff;font-weight:bold;}
  QListWidget,QScrollArea{border:0;}QListWidget::item{padding:7px;border-radius:5px;}
- QListWidget::item:selected{background:#254449;color:#91ffeb;}
+ QListWidget::item:selected{background:#41386d;color:#ffffff;}
  QScrollBar:vertical{background:#161b23;width:8px;}QScrollBar::handle:vertical{background:#40505e;border-radius:3px;min-height:28px;}
  QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;}QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:#151a20;}
  QSlider::groove:horizontal{background:#34424e;height:10px;border-radius:4px;}
- QSlider::sub-page:horizontal{background:#348378;}QSlider::handle:horizontal{background:#77f6dd;width:7px;margin:-5px 0;}
+ QSlider::sub-page:horizontal{background:#8065f1;}QSlider::handle:horizontal{background:#c5bcff;width:7px;margin:-5px 0;}
+ QPushButton#camera{color:#e1d9ff;background:#362e59;border-color:#7565b6;}
+ QPushButton#accent:hover,QPushButton#camera:hover{background:#8067ef;}
+ QPushButton:pressed{background:#443773;}
+ QPushButton:disabled,QComboBox:disabled,QDoubleSpinBox:disabled{color:#858da5;}
+ QPushButton:focus,QPushButton#accent:focus,QPushButton#camera:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus{border-color:#ddd5ff;}
+ QListWidget::item:hover{background:#292b43;}
  QStatusBar{color:#aab7c9;}
  )");
     oz::Editor editor(app.arguments().value(1));
@@ -3554,6 +3675,9 @@ int main(int argc, char **argv) {
                               : editor.gallerySmoke(app.arguments().value(3));
             app.exit(result ? 0 : 1);
         });
+    if (app.arguments().value(2) == "--demo-test")
+        QTimer::singleShot(700, &editor,
+                           [&] { app.exit(editor.demoSmoke(app.arguments().value(3)) ? 0 : 1); });
     if (app.arguments().value(2) == "--motion-test")
         QTimer::singleShot(500, &editor,
                            [&] { app.exit(editor.motionSmoke(app.arguments().value(3)) ? 0 : 1); });

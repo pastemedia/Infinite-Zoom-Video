@@ -1,3 +1,9 @@
+# 2.14.0 • Visual editor
+
+- Start with drag-and-drop artwork import or browse six illustrated demo projects.
+- Navigate with scalable icons, numbered scene cards, layer counts and timeline thumbnails in playback order.
+- Preview camera preset directions with distinct icons and find the endless camera beside playback controls.
+
 # 2.13.0 • Endless camera
 
 - Preview and apply looping pan, zoom pulse, roll and layered parallax with Ctrl+Shift+K.

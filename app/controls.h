@@ -24,6 +24,7 @@
 #include <atomic>
 #include <optional>
 
+#include "visuals.h"
 namespace oz {
 inline QDoubleSpinBox *number(double value, double lo, double hi, int decimals = 2) {
     auto b = new QDoubleSpinBox;
@@ -185,6 +186,8 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     auto preset = new QComboBox;
     preset->addItems(
         {"Current settings", "Slow orbit", "Dolly through", "Side drift", "Spiral out", "Pure zoom"});
+    for (int i = 1; i < preset->count(); ++i)
+        preset->setItemIcon(i, glyph(preset->itemText(i), "#bbaaff"));
     form->addRow("Motion", preset);
     const auto initial = project.endless;
     auto direction = new QComboBox;
@@ -240,6 +243,7 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     status->setWordWrap(true);
     preview->addWidget(status);
     auto play = new QPushButton("Preview loop");
+    play->setIcon(glyph("Play"));
     play->setCheckable(true);
     preview->addWidget(play);
     auto hint = new QLabel("Apply sets Direction to Loop. The camera repeats within the project "
@@ -249,6 +253,8 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     layout->addWidget(hint);
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText("Apply camera");
+    buttons->button(QDialogButtonBox::Ok)->setObjectName("accent");
+    buttons->button(QDialogButtonBox::Ok)->setIcon(glyph("Endless…", "#ffffff"));
     layout->addWidget(buttons);
     auto draft = [&] {
         Project p = project;
@@ -352,6 +358,7 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     QElapsedTimer elapsed;
     int base = frame;
     QObject::connect(play, &QPushButton::toggled, &d, [&](bool on) {
+        play->setIcon(glyph(on ? "Pause" : "Play"));
         play->setText(on ? "Pause preview" : "Preview loop");
         if (on) {
             debounce.stop();
