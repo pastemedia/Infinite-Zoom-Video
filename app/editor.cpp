@@ -1,3 +1,4 @@
+#include "alignreview.h"
 #include "controls.h"
 #include "core/studio.h"
 #include "exportprofile.h"
@@ -824,6 +825,41 @@ class Editor : public QMainWindow {
             note(e.what());
         }
     }
+    void alignPortal(QString testShot = {}) {
+        int index = row();
+        if (index < 0 || steps().size() < 2 ||
+            (index + 1 == steps().size() && project.mode != "Loop")) {
+            note("Select a scene with a following scene to align.");
+            return;
+        }
+        stop();
+        auto progress =
+            new QProgressDialog("Comparing parent and child artwork…", "Cancel", 0, 0, this);
+        progress->setWindowModality(Qt::WindowModal);
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        connect(progress, &QProgressDialog::canceled, this, [cancel] { *cancel = true; });
+        progress->show();
+        assets.start([this, index, p = project, cancel, progress, testShot] {
+            auto pair = analyzePair(p, index, *cancel);
+            QMetaObject::invokeMethod(
+                this,
+                [this, index, p, cancel, progress, pair, testShot] {
+                    progress->hide();
+                    progress->deleteLater();
+                    if (*cancel || index != row() || project.json() != p.json())
+                        return;
+                    if (!pair.error.isEmpty()) {
+                        note(pair.error);
+                        return;
+                    }
+                    if (auto adjusted = reviewPortal(this, p, index, pair, testShot)) {
+                        change([&] { steps()[index] = *adjusted; });
+                        note("Portal updated. Press Ctrl+Z to undo.");
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+    }
     void checkLoop() {
         if (project.mode != "Loop" && project.mode != "Ping-pong") {
             note("Select Loop or Ping-pong in Direction first.");
@@ -1126,6 +1162,34 @@ class Editor : public QMainWindow {
         previewPool.waitForDone();
         assets.waitForDone();
     }
+    bool alignmentSmoke(QString file) {
+        QTemporaryDir temp;
+        if (file.isEmpty())
+            file = temp.filePath("alignment.png");
+        if (steps().size() < 2 || !temp.isValid() || QFileInfo::exists(file))
+            return false;
+        auto before = project.json();
+        alignPortal(file);
+        QEventLoop loop;
+        QTimer poll, deadline;
+        connect(&poll, &QTimer::timeout, &loop, [&] {
+            if (project.json() != before)
+                loop.quit();
+        });
+        connect(&deadline, &QTimer::timeout, &loop, &QEventLoop::quit);
+        poll.start(50);
+        deadline.start(15000);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+        auto after = project.json();
+        if (before == after || !QFileInfo::exists(file) || steps()[0].transition != "Feather" ||
+            steps()[0].feather <= 0)
+            return false;
+        history(true);
+        if (before != project.json())
+            return false;
+        history(false);
+        return project.json() == after;
+    }
     bool smoke() {
         if (canvas->image.isNull() || steps().size() < 3 || fields["Scale"]->visibleRegion().isEmpty())
             return false;
@@ -1264,6 +1328,7 @@ class Editor : public QMainWindow {
         tools->addAction("Camera keyframes", this, [&] { inspectMove(); }, QKeySequence("Ctrl+K"));
         tools->addAction("Route map", this, [&] { graph(); }, QKeySequence("Ctrl+G"));
         tools->addAction("Check project quality", this, [&] { review(); }, QKeySequence("Ctrl+R"));
+        tools->addAction("Align portal…", this, [&] { alignPortal(); }, QKeySequence("Ctrl+Shift+A"));
         tools->addAction("Check loop", this, [&] { checkLoop(); });
         tools->addAction("Import folder…", this, [&] {
             auto path = QFileDialog::getExistingDirectory(this, "Artwork folder");
@@ -1407,7 +1472,7 @@ class Editor : public QMainWindow {
         button(nav, "Check quality", [&] { review(); });
         button(nav, "Open demo", [&] {
             auto choice = QInputDialog::getItem(this, "Examples", "Choose an illustration",
-                                                {"Journey", "InfiniteBook", "Five"}, 0, false);
+                                                {"Journey", "InfiniteBook", "Five", "Canal"}, 0, false);
             if (choice.isEmpty())
                 return;
             auto root = QCoreApplication::applicationDirPath() + "/examples/";
@@ -1465,6 +1530,7 @@ class Editor : public QMainWindow {
                 inspectMove();
             }
         });
+        button(transport, "Align…", [&] { alignPortal(); })->setToolTip("Align portal (Ctrl+Shift+A)");
         button(transport, "Check loop", [&] { checkLoop(); });
         transport->addStretch();
         bar->insertWidget(1, qualityInfo);
@@ -1745,7 +1811,8 @@ class Editor : public QMainWindow {
 };
 } // namespace oz
 int main(int argc, char **argv) {
-    if (argc > 1 && QStringList{"image-worker", "render"}.contains(QString::fromLocal8Bit(argv[1]))) {
+    if (argc > 1 &&
+        QStringList{"image-worker", "render", "align"}.contains(QString::fromLocal8Bit(argv[1]))) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         QGuiApplication app(argc, argv);
         if (app.arguments().at(1) == "image-worker")
@@ -1778,6 +1845,10 @@ int main(int argc, char **argv) {
  )");
     oz::Editor editor(app.arguments().value(1));
     editor.show();
+    if (app.arguments().value(2) == "--alignment-test") {
+        QTimer::singleShot(500, &editor,
+                           [&] { app.exit(editor.alignmentSmoke(app.arguments().value(3)) ? 0 : 1); });
+    }
     if (app.arguments().contains("--smoke-test")) {
         QTimer::singleShot(1800, &editor, [&] {
             auto canvas = editor.findChild<QListWidget *>();

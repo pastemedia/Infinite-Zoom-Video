@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 2,
+  "id": "Canal",
+  "width": 1920,
+  "height": 1080,
+  "fps": 30,
+  "seconds": 5,
+  "mode": "Forward",
+  "active": "main",
+  "routes": {
+    "main": [
+      {
+        "scene": "Canal",
+        "x": 0.21,
+        "y": 0.32,
+        "scale": 0.32,
+        "transition": "Hard",
+        "keys": []
+      },
+      {
+        "scene": "Bridges",
+        "x": 0.21,
+        "y": 0.32,
+        "scale": 0.32,
+        "transition": "Hard",
+        "keys": []
+      }
+    ]
+  },
+  "audio": {},
+  "captions": [],
+  "scenes": [
+    {
+      "id": "Canal",
+      "uri": "Canal.svg",
+      "sha256": "06927caf5a8b048f159a7a43612d777dd9a215ebb94e96ef71b816b1431d49a3"
+    },
+    {
+      "id": "Bridges",
+      "uri": "Bridges.svg",
+      "sha256": "017eacf444d6f540f3cc1ea8f233694254d632ec9b529045da1d783e61c6c969"
+    }
+  ]
+}

@@ -1,3 +1,4 @@
+#include "core/alignment.h"
 #include "core/studio.h"
 #include "exportprofile.h"
 #include <csignal>
@@ -96,6 +97,34 @@ int cli(QStringList args) {
 
             for (auto &l : s.overlays)
                 hashes << importAsset(l).hash;
+        }
+        if (cmd == "align") {
+            status = 2;
+            bool ok = false;
+            int index = arg("step", "1").toInt(&ok);
+            check(ok && index >= 1 && p.steps().size() > 1 && index <= p.steps().size() &&
+                      (index < p.steps().size() || p.mode == "Loop"),
+                  "Choose a one-based step with a child");
+            Renderer renderer;
+            auto size = QSize(p.w, p.h).scaled(1280, 1280, Qt::KeepAspectRatio);
+            auto image = [&](int i) {
+                auto single = isolatedScene(p, i);
+                return renderer.frame(single, Route(single), 0, size);
+            };
+            std::atomic_bool cancel = false;
+            cancelled();
+            auto match = matchPortal(image(index - 1), image(index % p.steps().size()), cancel);
+            cancelled();
+            Obj result{{"accepted", match.accepted},       {"reason", match.reason},
+                       {"correlation", match.correlation}, {"inliers", match.inliers},
+                       {"samples", match.samples},         {"quadrants", match.quadrants}};
+            if (match.accepted) {
+                result["x"] = match.x;
+                result["y"] = match.y;
+                result["scale"] = match.scale;
+            }
+            info(result);
+            return 0;
         }
         if (cmd == "validate") {
             for (auto it = p.routes.begin(); it != p.routes.end(); ++it) {

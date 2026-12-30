@@ -1,3 +1,9 @@
+# 1.3.0 • Portal alignment
+
+- Added offline crop detection, a comparison dialog with overlay and difference views, manual refinement, suggested feather width and an isolated midpoint render.
+- Added the Canal demo, a read-only align command and checks for repeated content, unrelated images, exposure changes, cancellation, loop placement and undo/redo.
+- Kept the existing project schema. Saving a reviewed placement uses the standard transform and transition fields.
+
 # 1.2.0 • Narration preview
 
 - Added playback synchronized to the audio device, waveform seeking, track peak and clipping warnings, preview mute and volume, and a Start at playhead control.

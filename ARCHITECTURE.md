@@ -21,3 +21,9 @@ Schema 1 loads with empty new tracks. First save over a schema 1 manifest retain
 ## Narration preview
 
 A single background worker loads and verifies a bounded WAV snapshot, computes 4096 peak bins and returns immutable PCM to the editor. The audio callback reads that snapshot without file access, generates stereo float frames at 48 kHz and reports the current block position through an atomic counter. The editor derives frames from this clock, skipping visual frames as needed. Linear interpolation and device buffering can differ from FFmpeg export. If callbacks stop for 750 ms, the visual timer takes over. Stopping joins the device before releasing the clip. Preview mute and volume stay outside project data.
+
+## Portal alignment
+
+The editor isolates two consecutive scenes using the preview worker and keeps grading, overlays and fit. A bounded background job compares normalized luminance blocks via summed-area tables. It retains up to 16 separate location and scale candidates, then refines their normalized correlation on a 960-square grid. Flat images, correlations below 0.82 and distinct alternatives within 0.045 of the best score are rejected. At least 20 detailed patches, 35% of those tested and three image quadrants must support the result. These are heuristic gates for upright crops. They are uncalibrated on field photography.
+
+Overlay and difference show full canvases before masking. Midpoint preview uses the shared renderer on the pair in isolation. The suggested feather is 4.5% of the portal's shorter side, clamped to 1–96 project pixels. Approval updates the selected step through the normal undo stack. No match data is persisted separately. Automatic warping and color changes are outside this tool.

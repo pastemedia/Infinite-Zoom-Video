@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.2.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.2.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.3.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.3.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and four demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.2.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-1.3.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -21,6 +21,15 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 7. **Ctrl+E** starts a separate worker. Use a fresh output filename for MP4 or WebM or a fresh directory name for PNG. Leave the scratch folder beside the output while exporting. Cancel preserves committed checkpoints. Reselect the same destination to resume a matching job.
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
+
+## Align a portal
+
+1. Choose **Open demo → Canal** and select the first scene. The starting box is deliberately offset. Click **Align…** or press **Ctrl+Shift+A**.
+2. Review the proposed position in **Overlay**. Move the opacity slider, or choose **Difference**. Matching pixels appear dark. For Canal, the correct settings are 30% left, 20% top and 40% scale.
+3. Adjust the percentages if needed. Choose **Suggest feather** for a soft edge, or keep your existing transition. **Test blend at midpoint** renders the selected pair with its mask and camera motion. It omits captions and deeper scenes.
+4. Choose **Apply portal** to commit the placement and blend together. **Ctrl+Z** restores the previous settings. Cancel leaves the project unchanged. Play the entire journey to check both ends of the move.
+
+The matcher searches for the next scene as an upright crop approximately 8–95% of the current canvas. It uses the current fit, overlays and color adjustments. Choose manual placement when the images have little in common, repeat the same pattern, or require rotation or perspective. Correlation measures visual similarity. It cannot establish that the location is the one you intended.
 
 ## Preview narration
 
@@ -69,6 +78,7 @@ build/release/omegazoom examples/Journey.ozm
 ## Headless operations
 
 ```sh
+omegazoom align --project examples/Canal.ozm --step 1
 omegazoom inspect --project examples/Journey.ozm --json
 omegazoom validate --project examples/InfiniteBook.ozm
 omegazoom render --project examples/Journey.ozm --preset 1080p-mp4 --out journey.mp4
@@ -78,6 +88,8 @@ omegazoom render --project examples/Five.ozm --preset png-sequence --out frames 
 omegazoom package --project examples/InfiniteBook.ozm --out book.ozmp
 omegazoom unpack --project book.ozmp --out restored.ozm
 ```
+
+The read-only align command uses a one-based step and the active route unless --route is supplied. The last step has a child only in Loop mode. A completed comparison returns zero even when accepted is false. Check accepted before using normalized x, y and scale.
 
 The CLI emits JSON lines on stdout and errors on stderr. Exit codes are 0 success, 2 project/arguments, 3 asset, 4 preset, 5 cooperative cancellation, 6 storage/package, 7 rendering/encoding. A forced process kill returns the OS termination status.
 

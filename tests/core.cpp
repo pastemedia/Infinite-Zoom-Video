@@ -1,4 +1,5 @@
 #include "app/narration.h"
+#include "core/alignment.h"
 #include "core/studio.h"
 using namespace oz;
 static void fails(std::function<void()> f) {
@@ -64,11 +65,54 @@ static void audioTests(const QString &path) {
     writeFile(path, data);
     fails([&] { validateAudio(path); });
 }
+static void alignmentTests() {
+    auto artwork = [](unsigned seed) {
+        QImage image(960, 960, QImage::Format_RGB32);
+        image.fill(Qt::darkBlue);
+        QPainter painter(&image);
+        QRandomGenerator rng(seed);
+        for (int i = 0; i < 2400; i++)
+            painter.fillRect(rng.bounded(960), rng.bounded(960), rng.bounded(6, 70), rng.bounded(5, 55),
+                             QColor::fromRgb(rng.generate()));
+        return image;
+    };
+    std::atomic_bool cancel(false);
+    auto parent = artwork(13);
+    for (auto rect : {QRect(218, 162, 400, 400), QRect(0, 576, 384, 384), QRect(352, 70, 160, 160),
+                      QRect(50, 20, 810, 810)}) {
+        auto child =
+            parent.copy(rect).scaled(960, 960, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        auto found = matchPortal(parent, child, cancel);
+        check(found.accepted && std::abs(found.x * 960 - rect.x()) <= 2 &&
+                  std::abs(found.y * 960 - rect.y()) <= 2 &&
+                  std::abs(found.scale * 960 - rect.width()) <= 2,
+              "Known crop: " + found.reason);
+        Step step;
+        step.panX = .3;
+        step.transition = "Dissolve";
+        auto next = found.placement(step);
+        check(next.panX == .3 && next.transition == step.transition && step.x == .33,
+              "Placement isolation");
+    }
+    auto patch = parent.copy(100, 100, 300, 300);
+    QPainter painter(&parent);
+    painter.drawImage(560, 520, patch);
+    painter.end();
+    auto ambiguous = matchPortal(parent, patch, cancel);
+    check(!ambiguous.accepted, "Repeated crop must not auto-place");
+    fails([&] { ambiguous.placement(Step{}); });
+    check(!matchPortal(parent, artwork(222), cancel).accepted, "Unrelated pair");
+    patch.fill(Qt::white);
+    check(!matchPortal(parent, patch, cancel).accepted, "Flat artwork");
+    cancel = true;
+    check(!matchPortal(parent, parent, cancel).accepted, "Cancel alignment");
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QTemporaryDir d;
         check(d.isValid(), "temp");
+        alignmentTests();
         audioTests(d.filePath("preview.wav"));
         auto p = Project::read("examples/Journey.ozm");
         check(p.count() == 900, "frame count");
