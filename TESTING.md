@@ -21,14 +21,14 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 1.9.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.0.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
 Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\1.9.0" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.0.0" Journey
 ```
 
 ## Narration monitoring
@@ -64,3 +64,7 @@ Run `python tests/motion.py build/release/omegazoom` to check all five caption m
 ## 1.9 color and preview
 
 The core suite checks schema 5 upgrades and backups, invalid grades, template preservation, monochrome pixel values, JPEG draft reuse and a full-quality comparison. The OpenGL test also checks that adding a caption changes the framebuffer. For visual review set a scene to saturation 0 and scrub through a portal. Its child should retain its own grade. Reset color, undo, save, reopen and check a full-resolution export. Run tests/integration.py and tests/advanced.py for checkpoint repair and pause/cancel/resume.
+
+## Version 2 timeline and media checks
+
+Run python tests/mix.py build/release/omegazoom from the repository root with FFmpeg on PATH. This packages separate stereo fixtures, reopens the package, decodes AAC, checks delayed channel onset, overlap and final silence, then removes the second WAV to verify rejection. The motion smoke test exercises shape generation, caption edge and body drags, and undo. The GL test compares sampled RGB channels at frame 1 against CPU artwork with captions disabled, then checks the caption pass separately. A mean absolute channel error above 5 fails the test.

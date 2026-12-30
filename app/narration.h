@@ -15,6 +15,7 @@ struct Narration {
     double gain;
     std::array<float, bins> peaks{};
     float maximum = 0;
+    std::unique_ptr<Narration> second;
 
     float value(qint64 frame, int channel) const {
         if (frame < 0 || frame >= wav.frames)
@@ -69,17 +70,34 @@ struct Narration {
             maximum = qMax(maximum, v);
         }
     }
+    Narration(const Audio &a, const Audio &b, int seconds) : Narration(a, seconds) {
+        if (b.file.isEmpty())
+            return;
+        second = std::make_unique<Narration>(b, seconds);
+        maximum = 0;
+        // Bin sums bound the possible peak without scanning the entire silent timeline.
+        for (int i = 0; i < bins; ++i) {
+            peaks[i] += second->peaks[i];
+            maximum = qMax(maximum, peaks[i]);
+        }
+    }
+    double sample(qint64 t, int ch) const {
+        if (t < start || t >= length)
+            return 0;
+        auto offset = (t - start) * wav.rate;
+        auto source = trim + offset / rate;
+        double fraction = double(offset % rate) / rate;
+        return (value(source, ch) * (1 - fraction) + value(source + 1, ch) * fraction) * level(t);
+    }
     // Resolve positions from the absolute sample clock so seeks never accumulate drift.
     void render(float *out, unsigned frames, qint64 cursor, bool loop, float volume) const {
         for (unsigned i = 0; i < frames; i++) {
             auto t = loop ? (cursor + i) % length : cursor + i;
-            auto scale = level(t) * volume;
-            auto offset = qMax<qint64>(0, t - start) * wav.rate;
-            auto source = trim + offset / rate;
-            double mix = double(offset % rate) / rate;
             for (int ch = 0; ch < 2; ++ch) {
-                double v = value(source, ch) * (1 - mix) + value(source + 1, ch) * mix;
-                *out++ = float(qBound(-1., v * scale, 1.));
+                double v = sample(t, ch);
+                if (second)
+                    v += second->sample(t, ch);
+                *out++ = float(qBound(-1., v * volume, 1.));
             }
         }
     }

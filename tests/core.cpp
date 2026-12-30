@@ -46,6 +46,23 @@ static void audioTests(const QString &path) {
     check(buffer[0] == 0 && buffer[1] == 0, "stop at end");
     sound->render(buffer, 2, 45000, false, 1);
     check(buffer[0] == .25f, "fade out");
+    auto delayed = a;
+    delayed.delay = .5;
+    Narration mix(a, delayed, 1);
+    mix.render(buffer, 2, 18000, false, 1);
+    check(buffer[0] == .5f && buffer[1] == -.25f, "Track 2 delay");
+    mix.render(buffer, 2, 36000, false, 1);
+    check(buffer[0] == 1 && buffer[1] == -.5f, "Stereo sum");
+    auto project = Project::read("examples/Window.ozm");
+    project.audio = a;
+    project.backing = delayed;
+    auto json = project.json();
+    check(json["schemaVersion"].toInt() == 6 && Project::parse(json, QDir::current()).json() == json,
+          "Audio round trip");
+    json["schemaVersion"] = 5;
+    fails([&] { Project::parse(json, QDir::current()); });
+    project.backing.gain = 20;
+    fails([&] { project.validate(); });
     Monitor monitor;
     check(monitor.play(sound, 24000, true, true), "null playback device");
     QElapsedTimer timer;

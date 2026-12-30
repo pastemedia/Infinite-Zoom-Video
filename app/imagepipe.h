@@ -1,6 +1,11 @@
 #pragma once
 #include "core/studio.h"
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QThreadStorage>
+#include <QtOpenGL/QOpenGLFramebufferObject>
+#include <QtOpenGL/QOpenGLPaintDevice>
 #ifdef Q_OS_WIN
 #include <fcntl.h>
 #include <io.h>
@@ -14,7 +19,7 @@ struct ImageResult {
     QString hash;
     QSize original;
 };
-inline int serveImages() {
+inline int serveImages(bool gpu = false) {
 #ifdef Q_OS_WIN
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
@@ -23,7 +28,39 @@ inline int serveImages() {
     if (!input.open(stdin, QIODevice::ReadOnly | QIODevice::Unbuffered) ||
         !output.open(stdout, QIODevice::WriteOnly))
         return 6;
+    // The isolated worker owns its GL context on its main thread. Only the
+    // rasterization target changes. Scene traversal and grading stay shared.
+    QOpenGLContext context;
+    QOffscreenSurface surface;
+    std::unique_ptr<QOpenGLFramebufferObject> target;
     Renderer renderer;
+    if (gpu) {
+        if (!context.create())
+            return 7;
+        surface.setFormat(context.format());
+        surface.create();
+        if (!surface.isValid() || !context.makeCurrent(&surface))
+            return 7;
+        renderer.acceleratedLayer = [&](QSize size, const Renderer::Draw &draw) {
+            if (!target || target->size() != size)
+                target = std::make_unique<QOpenGLFramebufferObject>(
+                    size, QOpenGLFramebufferObject::CombinedDepthStencil);
+            check(target->isValid() && target->bind(), "OpenGL layer unavailable");
+            auto gl = context.functions();
+            gl->glDisable(GL_SCISSOR_TEST);
+            gl->glClearColor(0, 0, 0, 0);
+            gl->glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+            QOpenGLPaintDevice device(size);
+            {
+                QPainter painter(&device);
+                check(painter.isActive(), "OpenGL painter unavailable");
+                draw(painter);
+            }
+            auto image = target->toImage();
+            target->release();
+            return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+        };
+    }
     while (true) {
         auto line = input.readLine(32 << 20);
         if (line.isEmpty())
@@ -68,6 +105,7 @@ inline int serveImages() {
 
 class ImagePipe {
     QProcess proc;
+    bool gpu = false;
     void fail() {
         proc.kill();
         proc.waitForFinished(2000);
@@ -75,6 +113,7 @@ class ImagePipe {
     }
 
   public:
+    explicit ImagePipe(bool accelerated = false) : gpu(accelerated) {}
     ~ImagePipe() {
         if (proc.state() != QProcess::NotRunning) {
             proc.closeWriteChannel();
@@ -86,7 +125,8 @@ class ImagePipe {
     }
     ImageResult query(Obj request, QSize expected) {
         if (proc.state() == QProcess::NotRunning) {
-            proc.start(QCoreApplication::applicationFilePath(), {"image-worker"});
+            proc.start(QCoreApplication::applicationFilePath(),
+                       {gpu ? "image-worker-gl" : "image-worker"});
             if (!proc.waitForStarted())
                 fail();
         }
@@ -112,17 +152,19 @@ class ImagePipe {
         }
         return {image, result["hash"].toString(), {result["width"].toInt(), result["height"].toInt()}};
     }
-    static ImagePipe &local() {
-        static QThreadStorage<ImagePipe *> instance;
+    static ImagePipe &local(bool gpu = false) {
+        static QThreadStorage<ImagePipe *> cpuPipe, gpuPipe;
+        auto &instance = gpu ? gpuPipe : cpuPipe;
         if (!instance.hasLocalData())
-            instance.setLocalData(new ImagePipe);
+            instance.setLocalData(new ImagePipe(gpu));
         return *instance.localData();
     }
     static ImageResult thumb(QString file, bool hash = false) {
         return local().query({{"file", file}, {"hash", hash}}, {104, 64});
     }
-    static QImage frame(const Project &project, int n, QSize size, bool draft = false) {
-        return local()
+    static QImage frame(const Project &project, int n, QSize size, bool draft = false,
+                        bool gpu = false) {
+        return local(gpu)
             .query({{"project", project.json()},
                     {"frame", n},
                     {"draft", draft},

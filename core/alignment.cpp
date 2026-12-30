@@ -14,6 +14,7 @@ Project isolatedScene(const Project &source, int index) {
     p.mode = "Forward";
     p.captions.clear();
     p.audio = {};
+    p.backing = {};
     return p;
 }
 Step Alignment::placement(const Step &before) const {

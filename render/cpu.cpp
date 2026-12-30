@@ -573,19 +573,27 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         auto region = clip.boundingRect().toAlignedRect().intersected(out.rect());
         if (region.isEmpty())
             break;
-        QImage layer(region.size(), QImage::Format_ARGB32_Premultiplied);
-        check(!layer.isNull(), "Insufficient memory for composition");
+        QImage layer;
         for (int k = -1; k < scene.overlays.size(); ++k) {
-            layer.fill(Qt::transparent);
-            {
-                QPainter p(&layer);
+            auto draw = [&](QPainter &p) {
                 p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
                 p.setViewport(-region.left(), -region.top(), size.width(), size.height());
                 p.setWindow(QRect(QPoint(), size));
                 p.setClipPath(clip);
                 p.setTransform(matrix);
                 drawAsset(p, k < 0 ? scene.file : scene.overlays[k], scene.fit);
+            };
+            if (acceleratedLayer)
+                layer = acceleratedLayer(region.size(), draw);
+            else {
+                if (layer.isNull())
+                    layer = QImage(region.size(), QImage::Format_ARGB32_Premultiplied);
+                check(!layer.isNull(), "Insufficient memory for composition");
+                layer.fill(Qt::transparent);
+                QPainter painter(&layer);
+                draw(painter);
             }
+            check(!layer.isNull() && layer.size() == region.size(), "Scene rasterization failed");
             for (int y = region.top(); y <= region.bottom(); ++y) {
                 auto src = reinterpret_cast<const QRgb *>(layer.constScanLine(y - region.top()));
                 auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));

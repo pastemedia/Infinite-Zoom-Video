@@ -2,6 +2,7 @@
 #include "core/automation.h"
 #include "core/studio.h"
 #include "exportprofile.h"
+#include "narration.h"
 #include <csignal>
 #include <exception>
 namespace oz {
@@ -154,12 +155,13 @@ int cli(QStringList args) {
         }
         status = 3;
         Arr hashes, warnings;
-        if (!p.audio.file.isEmpty()) {
-            validateAudio(p.audio.file);
-            QString hash = digest(p.audio.file);
-            check(hash == p.audio.hash, "Audio changed. Relink the WAV.");
-            hashes << hash;
-        }
+        for (const auto &track : {p.audio, p.backing})
+            if (!track.file.isEmpty()) {
+                validateAudio(track.file);
+                QString hash = digest(track.file);
+                check(hash == track.hash, "Audio changed. Relink the WAV.");
+                hashes << hash;
+            }
 
         for (auto &s : p.scenes) {
             auto asset = importAsset(s.file);
@@ -377,9 +379,10 @@ int cli(QStringList args) {
         finishWrite();
         cancelled();
         int source = 0;
-        if (!p.audio.file.isEmpty())
-            check(hashes.at(source++).toString() == digest(p.audio.file),
-                  "Audio changed during export");
+        for (const auto &track : {p.audio, p.backing})
+            if (!track.file.isEmpty())
+                check(hashes.at(source++).toString() == digest(track.file),
+                      "Audio changed during export");
         for (auto &s : p.scenes) {
             check(hashes.at(source++).toString() == digest(s.file), "Source changed during export");
             for (auto &l : s.overlays)
@@ -397,7 +400,37 @@ int cli(QStringList args) {
         QStringList encode{
             "-nostdin",       "-v", "error", "-y", "-framerate", QString::number(p.fps), "-i",
             job + "/%06d.png"};
-        if (!p.audio.file.isEmpty()) {
+        QTemporaryFile mix(job + "/mix-XXXXXX.wav");
+        if (!p.backing.file.isEmpty()) {
+            Narration audio(p.audio, p.backing, p.seconds);
+            const quint32 bytes = quint32(audio.length * 4);
+            check(QStorageInfo(job).bytesAvailable() > bytes + 44 && mix.open(),
+                  "Cannot allocate stereo mix");
+            QDataStream wav(&mix);
+            wav.setByteOrder(QDataStream::LittleEndian);
+            wav.writeRawData("RIFF", 4);
+            wav << quint32(bytes + 36);
+            wav.writeRawData("WAVEfmt ", 8);
+            wav << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000)
+                << quint16(4) << quint16(16);
+            wav.writeRawData("data", 4);
+            wav << bytes;
+            std::array<float, 8192> block;
+            std::array<qint16, 8192> pcm;
+            for (qint64 t = 0; t < audio.length; t += 4096) {
+                cancelled();
+                int count = int(qMin<qint64>(4096, audio.length - t));
+                audio.render(block.data(), count, t, false, 1);
+                for (int i = 0; i < count * 2; ++i)
+                    pcm[i] = qToLittleEndian(qint16(qRound(block[i] * 32767)));
+                check(mix.write(reinterpret_cast<const char *>(pcm.data()), count * 4) == count * 4,
+                      "Mix write failed");
+            }
+            check(wav.status() == QDataStream::Ok && mix.flush(), "Stereo mix failed");
+            mix.close();
+            encode << "-i" << mix.fileName() << "-map" << "0:v:0" << "-map" << "1:a:0" << "-c:a"
+                   << audioEncoder << "-b:a" << "160k";
+        } else if (!p.audio.file.isEmpty()) {
             auto a = p.audio;
             auto number = [](double n) { return QString::number(n, 'f', 6); };
             QString filter = "atrim=start=" + number(a.trim) +
@@ -437,6 +470,8 @@ int cli(QStringList args) {
         }
         encode << tmp;
         run("ffmpeg", encode);
+        if (!p.backing.file.isEmpty())
+            mix.remove();
         auto probe =
             run("ffprobe", {"-v", "error", "-count_frames", "-show_streams", "-of", "json", tmp});
         auto streams = QJsonDocument::fromJson(probe).object()["streams"].toArray();

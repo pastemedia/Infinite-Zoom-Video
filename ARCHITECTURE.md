@@ -71,3 +71,9 @@ A non-neutral scene stores a grade object in schema 5. Required numeric fields a
 The timeline caches artwork without titles. The canvas and exporter call the same caption painter with the displayed frame index. Draft JPEGs use separate revision and reduction keys in the raster cache. Only unrotated EXIF orientation and affine views at half scale or below qualify. The full preview and export bypass draft entries.
 
 One asynchronous PNG writer receives a finished image by value. The main thread joins it before dispatching the next image, recording a pause, or encoding video. Only the main thread updates the manifest. Movie intermediates favor quicker lossless compression and may consume more disk space.
+
+## Two-track audio and preview layers
+
+Schema 6 adds optional audio.second with the same uri, sha256, trim, delay, gain and fade fields as the first track. Without a second track the writer chooses the lowest applicable existing schema. Both files are hashed and packaged independently. The sample clock is absolute at 48 kHz. The preview adds stereo samples before monitor gain and clamping. Movie exports with two tracks stream the same sum into a temporary signed 16-bit stereo WAV in blocks of 4096 frames. Peak bins sum magnitudes and can overestimate simultaneous peaks.
+
+The image-worker-gl process owns its Qt context on its main thread. An OpenGL paint device renders the same layer callback into a framebuffer with a stencil attachment for clipped artwork. Readback feeds the existing CPU blending, grading and transition code. Renderer changes invalidate the timeline cache. Failure starts a fresh CPU preview request. Caption timing and mask tools write existing integer frame intervals and normalized polygon vertices.

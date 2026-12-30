@@ -1,3 +1,10 @@
+# 2.0.0 • Timeline, masks and two-track audio
+
+- Drag and trim caption bars with optional playhead and scene snapping.
+- Create editable ellipse, rounded rectangle and hexagon masks or smooth a polygon.
+- Add a second WAV with independent timing and gain. Package both tracks and mix them into MP4 or WebM.
+- Rasterize preview layers through an optional isolated OpenGL worker with CPU fallback.
+
 # 1.9.0 • Color and playback
 
 - Add scene contrast, saturation, gamma and undoable color reset. Keep legacy formats until the first non-neutral grade.

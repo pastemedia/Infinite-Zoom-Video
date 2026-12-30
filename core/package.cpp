@@ -45,13 +45,14 @@ void bundle(Project p, QString file) {
         for (auto &l : s.overlays)
             embed(l);
     }
-    if (!p.audio.file.isEmpty()) {
-        validateAudio(p.audio.file);
-        p.audio.hash = digest(p.audio.file);
-        QString name = p.audio.hash + ".wav";
-        add(name, readFile(p.audio.file, 128 << 20));
-        p.audio.file = name;
-    }
+    for (auto *track : {&p.audio, &p.backing})
+        if (!track->file.isEmpty()) {
+            validateAudio(track->file);
+            track->hash = digest(track->file);
+            QString name = track->hash + ".wav";
+            add(name, readFile(track->file, 128 << 20));
+            track->file = name;
+        }
     auto json = QJsonDocument(p.json()).toJson(QJsonDocument::Compact);
     check(json.size() <= 16777216, "Project too large");
     add("project.json", json);
@@ -99,9 +100,10 @@ void unpack(QString file, QString dir) {
     for (auto &s : p.scenes)
         for (auto &l : QStringList{s.file} + s.overlays)
             check(allowed.contains(l) && !l.endsWith(".json"), "External package reference");
-    if (!p.audio.file.isEmpty())
-        check(allowed.contains(p.audio.file) && p.audio.file.endsWith(".wav"),
-              "External audio reference");
+    for (auto *track : {&p.audio, &p.backing})
+        if (!track->file.isEmpty())
+            check(allowed.contains(track->file) && track->file.endsWith(".wav"),
+                  "External audio reference");
     check(QDir().rename(temp.path(), dir), "Cannot install project");
     temp.setAutoRemove(false);
 }

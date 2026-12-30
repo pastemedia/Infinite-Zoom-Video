@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.9.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.9.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.9.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -56,7 +56,7 @@ Press **Space** to play. The composition header shows displayed frames per secon
 
 For large upright JPEGs up to 32 MP, reduced previews can load a smaller image directly from the JPEG decoder. Choose **Full** to check fine detail. Export uses the original artwork.
 
-Choose **View → OpenGL preview** to draw the composition, scale the image, composite animated captions and display editing guides through OpenGL. Qt uses the available graphics driver, which can be software on remote desktops. If context creation fails the editor continues on CPU. Leave this session-only option off if your driver is unreliable. Composition inside the worker and all exports remain CPU-based.
+Choose **View → OpenGL preview** to draw the composition, scale the image, composite animated captions and display editing guides through OpenGL. Qt uses the available graphics driver, which can be software on remote desktops. If context creation fails the editor continues on CPU. Leave this session-only option off if your driver is unreliable. The isolated worker also rasterizes artwork and overlays into OpenGL framebuffers. Scene traversal, grading, transitions and all exports remain CPU-based. Readback can make OpenGL slower on some systems. If you see artifacts or slower playback, turn it off.
 
 **View → Clear preview frames** drops the timeline cache. This cache holds up to 96 MiB of image data in addition to decoded assets. Project edits and quality changes invalidate it. Source checks use file size and modification time. Restart the editor if you replaced artwork while preserving both.
 
@@ -86,13 +86,23 @@ The search starts with an existing four-corner placement or a detected rectangul
 
 Enable **Edge map** to compare the parent and child along the inside of the aperture. Teal marks a mean absolute RGB difference below 12, amber marks 12 to under 32, and red marks 32 or more on a 0–255 scale. The numbers compare the uncorrected edge to the current color correction. They describe source differences before feathering, movement and deeper layers. Inspect the actual transition with **Preview**.
 
-## Preview narration
+## Edit timing and masks
+
+Drag the middle of a purple caption bar to move it without changing its duration. Drag either end to trim it to a whole frame. Hold **Shift** to snap within ten screen pixels of the playhead or a scene boundary. A move snaps its first frame. Undo reverses one drag. For short or overlapping bars use **Ctrl+T** for precise entry.
+
+Select a scene that leads to another scene. Choose **Shape / smooth mask** in the portal inspector to create an ellipse, a rounded rectangle or a hexagon. Smooth current polygon cuts the corners of a 3–32 point mask and doubles its point count. Drag the resulting vertices or use **Mask coordinates** to fine-tune them. Save a route template to reuse the result.
+
+## Preview and mix two WAV tracks
 
 1. Move to the frame where the voice should start. Press **Ctrl+M**, choose a local PCM WAV, then select **Start at playhead**. Trim removes time from the source. The timeline start adds silence before it. Gain and fades affect both playback and export.
 2. Save the track. A blue marker shows its start. The waveform shows the louder channel after trim, gain and fades. Red peaks above 0 dBFS indicate possible clipping. Lower **Gain** in Narration to correct it.
 3. Press **Space** to start or pause. Click or drag the waveform to seek, then press Space again. **Mute preview** and the volume slider affect only this listening session. The editor follows the output clock during playback. Loop and ping-pong repeat the project soundtrack from the beginning of each cycle.
 
-The editor uses the default audio output. If it is unavailable, preview continues visually. Source WAVs may contain mono or stereo PCM at 8–192 kHz, up to 128 MiB. Preview resamples to 48 kHz with linear interpolation. The export encoder uses FFmpeg resampling, so the signals can differ slightly.
+4. With the first track attached, choose **Track 2** (Ctrl+Shift+M). Set the second WAV’s trim, timeline start, fade and gain independently. The orange marker shows its start. With two tracks the waveform adds peak magnitudes as a conservative warning. Reduce gain if the mix sounds distorted. Clearing the first track promotes the second to the first slot.
+
+Two tracks require version 2 or newer. Save a backup before sharing with earlier versions. Portable packages include both WAVs. MP4 and WebM export one stereo mix at 48 kHz. Two-track export uses a temporary 16-bit PCM file of about 11 MiB per minute beside the video job.
+
+The editor uses the default audio output. If it is unavailable, preview continues visually. Source WAVs may contain mono or stereo PCM at 8–192 kHz, up to 128 MiB. Preview resamples to 48 kHz with linear interpolation. The two-track export uses the same mixer. Single-track export uses FFmpeg resampling, so the signals can differ slightly.
 
 ## Export an MP4
 
@@ -103,7 +113,7 @@ Open **Export** (Ctrl+E) and select **1080p-mp4** or **720p-mp4**. Choose a new 
 - Press F1 for help. Import a folder or a selection. Preview resolution adapts during playback. Ctrl+Left and Ctrl+Right step through frames.
 - Ctrl+K opens camera keyframes. Add offsets along a move and adjust pan, zoom stops and angle. In placement mode drag gold mask vertices, double-click to insert and right-click to remove. Focus the canvas and use arrows to nudge a portal.
 - Ctrl+G opens the route map. Ctrl+R checks source files and framing. Use the View menu for guides and high contrast.
-- Ctrl+T adds captions. Review font coverage on the export PC because glyphs depend on installed fonts. Ctrl+M attaches one local mono or stereo PCM WAV with timing, gain and fade controls. Press Space to monitor the track with the animation. MP4 uses AAC audio. WebM uses Opus. Both encode at 48 kHz.
+- Ctrl+T adds captions. Review font coverage on the export PC because glyphs depend on installed fonts. Ctrl+M and Ctrl+Shift+M attach up to two local mono or stereo PCM WAVs with timing, gain and fade controls. Press Space to monitor the track with the animation. MP4 uses AAC audio. WebM uses Opus. Both encode at 48 kHz.
 - Pause or cancel while producing frames. CLI users can pass `--control path.txt` and write `pause`, `run` or `cancel` to that file. Final encoding may take additional time.
 
 ## Build on Windows x64

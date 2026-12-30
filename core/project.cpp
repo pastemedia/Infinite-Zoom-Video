@@ -87,10 +87,15 @@ Obj Project::json(QString root) const {
     if (!audio.file.isEmpty())
         sound = {{"uri", ref(audio.file)}, {"sha256", audio.hash}, {"trim", audio.trim},
                  {"delay", audio.delay},   {"gain", audio.gain},   {"fade", audio.fade}};
-    return {{"schemaVersion", graded     ? 5
-                              : animated ? 4
-                              : extended ? 3
-                                         : 2},
+    if (!backing.file.isEmpty())
+        sound["second"] =
+            Obj{{"uri", ref(backing.file)}, {"sha256", backing.hash}, {"trim", backing.trim},
+                {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
+    return {{"schemaVersion", !backing.file.isEmpty() ? 6
+                              : graded                ? 5
+                              : animated              ? 4
+                              : extended              ? 3
+                                                      : 2},
             {"captions", titles},
             {"audio", sound},
             {"id", id},
@@ -116,11 +121,14 @@ void Project::validate() const {
                   c.last <= count() && !c.text.trimmed().isEmpty() && c.text.size() <= 2048 &&
                   c.height >= .015 && c.height <= .18 && c.y >= .1 && c.y <= .9,
               "Caption outside project or invalid text settings");
-    if (!audio.file.isEmpty())
-        check(audio.file.endsWith(".wav", Qt::CaseInsensitive) && audio.trim >= 0 &&
-                  audio.trim <= 86400 && audio.delay >= 0 && audio.delay < seconds && audio.fade >= 0 &&
-                  2 * audio.fade <= seconds - audio.delay && audio.gain >= -60 && audio.gain <= 12,
-              "Invalid WAV timing or gain");
+    check(backing.file.isEmpty() || !audio.file.isEmpty(), "Second track needs a first track");
+    for (const auto &audio : {this->audio, backing})
+        if (!audio.file.isEmpty())
+            check(audio.file.endsWith(".wav", Qt::CaseInsensitive) && audio.trim >= 0 &&
+                      audio.trim <= 86400 && audio.delay >= 0 && audio.delay < seconds &&
+                      audio.fade >= 0 && 2 * audio.fade <= seconds - audio.delay && audio.gain >= -60 &&
+                      audio.gain <= 12,
+                  "Invalid WAV timing or gain");
     for (auto &s : scenes)
         check(!s.id.isEmpty() && !s.file.isEmpty() && s.overlays.size() <= 8 &&
                   std::abs(s.exposure) <= 4 && std::abs(s.warmth) <= 1 && s.contrast >= 0 &&
@@ -179,7 +187,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 5, "Unsupported project format");
+    check(schema >= 1 && schema <= 6, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -201,13 +209,20 @@ Project Project::parse(const Obj &o, QDir d) {
     }
     auto sound = o["audio"].toObject();
     if (!sound.empty()) {
-        check(!sound["uri"].toString().isEmpty(), "Missing WAV path");
-        p.audio = {QDir::cleanPath(d.absoluteFilePath(sound["uri"].toString())),
-                   sound["sha256"].toString(),
-                   sound["trim"].toDouble(),
-                   sound["delay"].toDouble(),
-                   sound["gain"].toDouble(),
-                   sound["fade"].toDouble()};
+        auto parseTrack = [&](const Obj &sound) -> Audio {
+            check(!sound["uri"].toString().isEmpty(), "Missing WAV path");
+            return {QDir::cleanPath(d.absoluteFilePath(sound["uri"].toString())),
+                    sound["sha256"].toString(),
+                    sound["trim"].toDouble(),
+                    sound["delay"].toDouble(),
+                    sound["gain"].toDouble(),
+                    sound["fade"].toDouble()};
+        };
+        p.audio = parseTrack(sound);
+        if (sound.contains("second")) {
+            check(schema >= 6 && sound["second"].isObject(), "Invalid second track");
+            p.backing = parseTrack(sound["second"].toObject());
+        }
     }
     for (auto entry : o["scenes"].toArray()) {
         auto v = entry.toObject();

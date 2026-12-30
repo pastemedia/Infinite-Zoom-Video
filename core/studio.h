@@ -53,7 +53,7 @@ struct Project {
     int w = 1920, h = 1080, fps = 30, seconds = 30;
     QMap<QString, Scene> scenes;
     QList<Caption> captions;
-    Audio audio;
+    Audio audio, backing;
     QMap<QString, QList<Step>> routes{{"main", {}}};
     QList<Step> &steps() { return routes[active]; }
     int count() const { return seconds * fps; }
@@ -118,6 +118,8 @@ class Renderer {
     void drawAsset(QPainter &, QString, bool);
 
   public:
+    using Draw = std::function<void(QPainter &)>;
+    std::function<QImage(QSize, const Draw &)> acceleratedLayer;
     bool draftJpeg = false;
     QImage frame(const Project &, const Route &, double, QSize);
     QImage thumb(QString, QSize);

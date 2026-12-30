@@ -32,3 +32,9 @@ No measurements yet establish peak RAM, 4 GB compatibility, sustained interactiv
 On the Linux cloud host, the release worker exported a two-second copy of Window at 1920 × 1080 and 30 fps with exposure 0.7 and warmth 0.2 on the Window scene. The last progress message for png-sequence reported 18,884 ms for 1.8.1 and 7,315 ms for 1.9.0. All 60 PNG files were byte-identical. The manifest differs because the renderer version changed. This single pair of runs measures rendering and PNG writing on this fixture. It excludes video encoding and does not predict speeds on other machines.
 
 The OpenGL preview test passed on a virtual X display using software Mesa. The test verifies caption compositing in the framebuffer and does not establish hardware acceleration performance.
+
+## 2.0.0 preview and mixing checks
+
+On the Linux cloud host with Xvfb and software Mesa the masked Window demo at frame 1 had a sampled mean absolute RGB difference of 0.43 on an 8-bit scale between GL and CPU. The playback probe showed 10 frames and skipped 10 under concurrent integration load. This exercises graphics functionality and provides no evidence of a hardware speedup.
+
+A two-second stereo fixture was packaged by the installed Windows app under Wine and exported to H.264/AAC. The decoded channel check passed left-only, overlapping, right-only and silent intervals. The mix test uses deterministic noise for measurement.

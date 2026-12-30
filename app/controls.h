@@ -376,9 +376,10 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
     };
     return grid.exec() == QDialog::Accepted;
 }
-inline bool audioDialog(QWidget *parent, Project &p, int frame) {
+inline bool audioDialog(QWidget *parent, Project &p, int frame, bool second = false) {
+    auto &track = second ? p.backing : p.audio;
     QDialog dialog(parent);
-    dialog.setWindowTitle("Narration and soundtrack");
+    dialog.setWindowTitle(second ? "Track 2 • Soundtrack" : "Track 1 • Narration");
     auto form = new QFormLayout(&dialog);
     auto guide =
         new QLabel("Choose a local WAV you have rights to use. MP4 and WebM export mix this track "
@@ -387,10 +388,10 @@ inline bool audioDialog(QWidget *parent, Project &p, int frame) {
     form->addRow(guide);
     auto choose = new QPushButton("Choose WAV…");
     auto remove = new QPushButton("Clear track");
-    auto name = new QLabel(QFileInfo(p.audio.file).fileName());
+    auto name = new QLabel(QFileInfo(track.file).fileName());
     form->addRow(choose, remove);
     form->addRow(name);
-    QString path = p.audio.file;
+    QString path = track.file;
     QObject::connect(choose, &QPushButton::clicked, &dialog, [&] {
         auto f = QFileDialog::getOpenFileName(&dialog, "Narration", {}, "PCM audio (*.wav)");
         if (!f.isEmpty()) {
@@ -402,8 +403,8 @@ inline bool audioDialog(QWidget *parent, Project &p, int frame) {
         path.clear();
         name->clear();
     });
-    auto trim = number(p.audio.trim, 0, 86400, 3), delay = number(p.audio.delay, 0, p.seconds, 3),
-         fade = number(p.audio.fade, 0, p.seconds, 3), gain = number(p.audio.gain, -60, 12);
+    auto trim = number(track.trim, 0, 86400, 3), delay = number(track.delay, 0, p.seconds, 3),
+         fade = number(track.fade, 0, p.seconds, 3), gain = number(track.gain, -60, 12);
     form->addRow("Trim start (s)", trim);
     form->addRow("Start on timeline (s)", delay);
     auto here = new QPushButton("Start at playhead");
@@ -417,17 +418,21 @@ inline bool audioDialog(QWidget *parent, Project &p, int frame) {
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         try {
-            if (path.isEmpty())
-                p.audio = {};
-            else {
+            if (path.isEmpty()) {
+                track = {};
+                if (!second && !p.backing.file.isEmpty()) {
+                    p.audio = p.backing;
+                    p.backing = {};
+                }
+            } else {
                 validateAudio(path);
                 QFile source(path);
                 check(source.open(QIODevice::ReadOnly), "Cannot open WAV");
                 auto wav = waveFormat(source);
                 check(qRound64(trim->value() * wav.rate) < wav.frames,
                       "Trim starts after the WAV ends.");
-                p.audio = {path,           digest(path),  trim->value(),
-                           delay->value(), gain->value(), fade->value()};
+                track = {path,           digest(path),  trim->value(),
+                         delay->value(), gain->value(), fade->value()};
             }
             p.validate();
             dialog.accept();

@@ -1,7 +1,7 @@
 # Windows x64 offline installer
 
-The 1.9.0 MSI embeds its cabinet and installs per user into
-`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\1.9.0`. Windows Installer creates the Start menu shortcut
+The 2.0.0 MSI embeds its cabinet and installs per user into
+`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\2.0.0`. Windows Installer creates the Start menu shortcut
 and the Open With entry for .ozmp. Use Installed apps to repair or uninstall.
 Keep projects outside that directory. This development MSI is unsigned.
 
@@ -36,14 +36,14 @@ On a disposable clean Windows x64 user profile, run from PowerShell with an
 absolute path to the installer. Its .sha256 file must be alongside it.
 
 ```powershell
-./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-1.9.0-Windows-x64.msi
+./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-2.0.0-Windows-x64.msi
 ```
 
 The test temporarily limits PATH to system directories, installs the MSI,
 checks all files, verifies motion preview, template reuse, automatic journey generation, expansion, batch export, Canal playback, frame caching, alignment and feature detection, Window perspective editing and project integrity, runs the normal Windows GUI, edits a scale and tests undo/redo,
 reopens a portable project, tests waveform playback using a virtual device and verifies 300-frame VP9/Opus and H.264/AAC renders with camera keys and captions. It exercises MSI
 repair and uninstallation, then checks that the external project survived.
-With the 0.2.0, 1.0.0, 1.0.1, 1.1.0, 1.2.0, 1.3.0, 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1.8.0 or 1.8.1 MSI and checksum alongside the new installer it also tests upgrade and file integrity. Use PowerShell 7. It refuses to run if a previous installation is present. Run it in a clean
+With the 0.2.0, 1.0.0, 1.0.1, 1.1.0, 1.2.0, 1.3.0, 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1.8.0, 1.8.1 or 1.9.0 MSI and checksum alongside the new installer it also tests upgrade and file integrity. Use PowerShell 7. It refuses to run if a previous installation is present. Run it in a clean
 working directory. The windows-x64 distribution branch runs this test through
 the workflow in check-installer.yml. The MSVC build on main is a separate
 source compatibility check.

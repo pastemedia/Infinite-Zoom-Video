@@ -297,6 +297,31 @@ class Canvas : public QWidget {
             commit(portal);
     }
 };
+static QPolygonF shapeMask(const QString &choice, const QPolygonF &mask) {
+    QPolygonF next;
+    if (choice.startsWith("Smooth")) {
+        check(mask.size() >= 3 && mask.size() <= 32, "Smoothing needs a polygon with 3–32 vertices.");
+        for (int i = 0; i < mask.size(); ++i) {
+            auto a = mask[i], b = mask[(i + 1) % mask.size()];
+            next << a * .75 + b * .25 << a * .25 + b * .75;
+        }
+    } else if (choice.startsWith("Rounded")) {
+        for (int corner = 0; corner < 4; corner++) {
+            QPointF center(corner == 0 || corner == 3 ? .84 : .16, corner < 2 ? .84 : .16);
+            for (int j = 0; j <= 5; ++j) {
+                double angle = (corner + j / 5.) * 1.5707963267948966;
+                next << center + QPointF(.16 * std::cos(angle), .16 * std::sin(angle));
+            }
+        }
+    } else {
+        int n = choice == "Ellipse" ? 32 : 6;
+        for (int j = 0; j < n; ++j) {
+            double angle = j * 6.283185307179586 / n;
+            next << QPointF(.5 + .5 * std::cos(angle), .5 + .5 * std::sin(angle));
+        }
+    }
+    return next;
+}
 class Ribbon : public QWidget {
   public:
     QList<double> ends;
@@ -305,18 +330,76 @@ class Ribbon : public QWidget {
     double pos = 0;
     QList<double> markers;
     QList<QPair<double, double>> titles;
+    int total = 1, drag = -1, handle = 0, anchor = 0;
+    QPair<double, double> original;
+    std::function<void(int, int, int)> retime;
     std::shared_ptr<const Narration> narration;
     Ribbon() {
         setFixedHeight(60);
         setAccessibleName("Route timing and media tracks");
+        setToolTip("Drag purple caption bars to move. Drag either end to trim. Hold Shift to snap to a "
+                   "scene boundary or playhead.");
     }
     void mousePressEvent(QMouseEvent *e) override {
+        if (e->button() == Qt::LeftButton && e->position().y() >= 41 && e->position().y() <= 51) {
+            double x = e->position().x();
+            for (int i = int(titles.size()) - 1; i >= 0; --i) {
+                auto [left, right] = titles[i];
+                double a = left * width(), b = right * width();
+                if (x < a - 2 || x > b + 2)
+                    continue;
+                drag = i;
+                original = titles[i];
+                anchor = qRound(x);
+                double grip = qMin(6., (b - a) / 3);
+                handle = x <= a + grip ? -1 : x >= b - grip ? 1 : 0;
+                return;
+            }
+        }
         if (!ends.empty())
             seek(int(e->position().x()));
     }
     void mouseMoveEvent(QMouseEvent *e) override {
+        if (drag >= 0 && drag < titles.size()) {
+            int first = qRound(original.first * total), last = qRound(original.second * total);
+            int delta = qRound((e->position().x() - anchor) * total / qMax(1, width()));
+            if (e->modifiers() & Qt::ShiftModifier) {
+                int edge = handle > 0 ? last : first;
+                int target = edge + delta;
+                int snap = qRound(pos * total);
+                for (double end : ends)
+                    if (qAbs(qRound(end * total) - target) < qAbs(snap - target))
+                        snap = qRound(end * total);
+                if (qAbs(target) * double(width()) / total < 10)
+                    snap = 0;
+                if (qAbs(snap - target) * double(width()) / total <= 10)
+                    delta = snap - edge;
+            }
+            if (handle < 0)
+                first = qBound(0, first + delta, last - 1);
+            else if (handle > 0)
+                last = qBound(first + 1, last + delta, total);
+            else {
+                delta = qBound(-first, delta, total - last);
+                first += delta;
+                last += delta;
+            }
+            titles[drag] = {double(first) / total, double(last) / total};
+            setToolTip(QString("Frames %1–%2").arg(first).arg(last - 1));
+            update();
+            return;
+        }
         if (e->buttons() & Qt::LeftButton && !ends.empty())
             seek(int(e->position().x()));
+    }
+    void mouseReleaseEvent(QMouseEvent *e) override {
+        if (e->button() != Qt::LeftButton || drag < 0)
+            return;
+        int i = drag;
+        drag = -1;
+        if (i < titles.size() && titles[i] != original && retime)
+            retime(i, qRound(titles[i].first * total), qRound(titles[i].second * total));
+        update();
     }
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
@@ -341,9 +424,14 @@ class Ribbon : public QWidget {
             double x = width() * m;
             p.drawPolygon(QPolygonF{{x - 5, 34}, {x, 29}, {x + 5, 34}, {x, 39}});
         }
-        for (auto c : titles)
-            p.fillRect(QRectF(c.first * width(), 43, (c.second - c.first) * width(), 6),
-                       QColor("#b79df1"));
+        for (int i = 0; i < titles.size(); ++i) {
+            auto c = titles[i];
+            double x = c.first * width(), w = (c.second - c.first) * width();
+            p.fillRect(QRectF(x, 42, qMax(1., w), 9), QColor(i == drag ? "#ffbd70" : "#a98ce5"));
+            if (w >= 10)
+                for (double edge : {x + 1, x + w - 3})
+                    p.fillRect(QRectF(edge, 43, 2, 7), QColor("#ede4ff"));
+        }
         if (narration) {
             p.setRenderHint(QPainter::Antialiasing, false);
             p.fillRect(0, 52, width(), 38, QColor("#101921"));
@@ -361,6 +449,9 @@ class Ribbon : public QWidget {
             }
             int cue = int(width() * narration->start / narration->length);
             p.fillRect(cue, 52, 2, 38, QColor("#95d4f5"));
+            if (narration->second)
+                p.fillRect(int(width() * narration->second->start / narration->length), 52, 2, 38,
+                           QColor("#ff9f80"));
         }
         p.setPen(QPen(QColor("#ffbd70"), 2));
         int x = int(width() * pos);
@@ -404,10 +495,14 @@ class Editor : public QMainWindow {
     qint64 lastAudio = -1, lastTick = 0;
     int base = 0;
     void prepareAudio() {
-        const auto a = project.audio;
+        const auto a = project.audio, b = project.backing;
         const int seconds = project.seconds;
         auto key = QJsonDocument(
-                       QJsonArray{a.file, a.hash, a.trim, a.delay, a.gain, a.fade, seconds,
+                       QJsonArray{b.file, b.hash, b.trim, b.delay, b.gain, b.fade,
+                                  b.file.isEmpty()
+                                      ? 0.
+                                      : double(QFileInfo(b.file).lastModified().toMSecsSinceEpoch()),
+                                  a.file, a.hash, a.trim, a.delay, a.gain, a.fade, seconds,
                                   a.file.isEmpty()
                                       ? 0.
                                       : double(QFileInfo(a.file).lastModified().toMSecsSinceEpoch())})
@@ -425,11 +520,11 @@ class Editor : public QMainWindow {
         if (a.file.isEmpty())
             return;
         peakLabel->setText("Loading WAV…");
-        audioPool.start([this, a, key, seconds] {
+        audioPool.start([this, a, b, key, seconds] {
             std::shared_ptr<Narration> clip;
             QString error;
             try {
-                clip = std::make_shared<Narration>(a, seconds);
+                clip = std::make_shared<Narration>(a, b, seconds);
             } catch (const std::exception &e) {
                 error = QString::fromUtf8(e.what());
             }
@@ -448,8 +543,8 @@ class Editor : public QMainWindow {
                     peakLabel->setStyleSheet(clip->maximum > 1 ? "color:#ff806f" : "color:#64e1c0");
                     peakLabel->setText(clip->maximum == 0
                                            ? "Silent WAV"
-                                           : QString("%1%2 dBFS")
-                                                 .arg(clip->maximum > 1 ? "Clip  " : "Peak  ")
+                                           : QString(clip->second ? "Mix ≤ %1%2 dBFS" : "%1%2 dBFS")
+                                                 .arg(clip->maximum > 1 ? "Hot  " : "Peak  ")
                                                  .arg(20 * std::log10(clip->maximum), 0, 'f', 1));
                     if (elapsed.isValid())
                         startAudio();
@@ -479,6 +574,8 @@ class Editor : public QMainWindow {
         frames.clear();
     }
     QProcess worker;
+    bool glFailed = false;
+    QAction *accelerated = nullptr;
     QTemporaryDir snapshot;
     QByteArray progress;
     QList<Step> &steps() { return project.steps(); }
@@ -718,6 +815,8 @@ class Editor : public QMainWindow {
         ribbon->labels.clear();
         ribbon->ends.clear();
         ribbon->markers.clear();
+        ribbon->drag = -1;
+        ribbon->total = project.count();
         ribbon->titles.clear();
         for (auto &c : project.captions)
             ribbon->titles.append(
@@ -858,60 +957,79 @@ class Editor : public QMainWindow {
         // Keep artwork and animated text separate for native OpenGL compositing.
         p.captions.clear();
         rendering = true;
-        previewPool.start(
-            [this, p, size, frame, ahead, editing = edit, ticket = version, revision = epoch] {
-                FrameCache::Entry item;
-                QElapsedTimer cost;
-                cost.start();
-                QString error;
+        previewPool.start([this, p, size, frame, ahead, gpu = bool(canvas->surface) && !glFailed,
+                           editing = edit, ticket = version, revision = epoch] {
+            FrameCache::Entry item;
+            QElapsedTimer cost;
+            cost.start();
+            QString error;
+            try {
+                if (!editing)
+                    item = FrameCache::dependencies(p, frame);
                 try {
-                    if (!editing)
-                        item = FrameCache::dependencies(p, frame);
-                    item.image = ImagePipe::frame(p, frame, size, size != QSize(p.w, p.h));
-                    if (!item.current())
-                        item.image = {};
-                } catch (const std::exception &e) {
-                    error = QString::fromUtf8(e.what());
-                }
-                QMetaObject::invokeMethod(
-                    this,
-                    [this, item, error, frame, size, ahead, editing, ticket, revision,
-                     ms = cost.elapsed()] {
-                        rendering = false;
-                        if (revision != epoch || size != previewSize())
-                            return;
-                        if (!editing && !item.image.isNull())
-                            frames.insert(frame, item);
-                        // Never present a speculative frame ahead of the audio clock.
-                        if (ahead) {
-                            if (needsFrame)
-                                preview();
-                            return;
-                        }
-                        if (ticket != version && (!elapsed.isValid() || editing || !needsFrame))
-                            return;
-                        if (!error.isEmpty()) {
-                            stop();
-                            note(error);
-                            return;
-                        }
-                        if (item.image.isNull()) {
+                    item.image = ImagePipe::frame(p, frame, size, size != QSize(p.w, p.h), gpu);
+                } catch (const std::exception &) {
+                    if (!gpu)
+                        throw;
+                    QMetaObject::invokeMethod(
+                        this,
+                        [this, revision] {
+                            if (revision != epoch)
+                                return;
+                            glFailed = true;
+                            accelerated->setChecked(false);
+                            canvas->accelerate(false);
+                            invalidateFrames();
                             request();
-                            return;
-                        }
-                        if (elapsed.isValid() && quality->currentIndex() == 0) {
-                            const auto budget = 1000 / project.fps;
-                            if (ms > budget * 1.25)
-                                adaptiveSide = qMax(480, adaptiveSide - 160);
-                            else if (ms < budget * .55)
-                                adaptiveSide = qMin(1280, adaptiveSide + 80);
-                        }
-                        present(item.image, frame, false);
-                        if (elapsed.isValid() || needsFrame)
+                            note("OpenGL layer failed. Switched to CPU preview.");
+                        },
+                        Qt::QueuedConnection);
+                    throw;
+                }
+                if (!item.current())
+                    item.image = {};
+            } catch (const std::exception &e) {
+                error = QString::fromUtf8(e.what());
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, item, error, frame, size, ahead, editing, ticket, revision,
+                 ms = cost.elapsed()] {
+                    rendering = false;
+                    if (revision != epoch || size != previewSize())
+                        return;
+                    if (!editing && !item.image.isNull())
+                        frames.insert(frame, item);
+                    // Never present a speculative frame ahead of the audio clock.
+                    if (ahead) {
+                        if (needsFrame)
                             preview();
-                    },
-                    Qt::QueuedConnection);
-            });
+                        return;
+                    }
+                    if (ticket != version && (!elapsed.isValid() || editing || !needsFrame))
+                        return;
+                    if (!error.isEmpty()) {
+                        stop();
+                        note(error);
+                        return;
+                    }
+                    if (item.image.isNull()) {
+                        request();
+                        return;
+                    }
+                    if (elapsed.isValid() && quality->currentIndex() == 0) {
+                        const auto budget = 1000 / project.fps;
+                        if (ms > budget * 1.25)
+                            adaptiveSide = qMax(480, adaptiveSide - 160);
+                        else if (ms < budget * .55)
+                            adaptiveSide = qMin(1280, adaptiveSide + 80);
+                    }
+                    present(item.image, frame, false);
+                    if (elapsed.isValid() || needsFrame)
+                        preview();
+                },
+                Qt::QueuedConnection);
+        });
     }
     bool discard() {
         return !dirty || QMessageBox::question(this, "Unsaved edits", "Discard unsaved edits?") ==
@@ -1561,6 +1679,10 @@ class Editor : public QMainWindow {
             return false;
         if (!motionDialog(this, draft, 0, shot) || draft.steps().first().keys.size() != 3)
             return false;
+        for (auto name : {"Ellipse", "Rounded rectangle", "Hexagon", "Smooth current polygon"}) {
+            draft.steps()[0].mask = shapeMask(name, draft.steps()[0].mask);
+            draft.validate();
+        }
         auto result = applyTemplate(project, makeTemplate(draft));
         change([&] { project = result; }, true, 0);
         auto after = project.json();
@@ -1568,8 +1690,32 @@ class Editor : public QMainWindow {
         if (project.json() != before)
             return false;
         history(false);
-        return QFileInfo::exists(shot) && after == project.json() &&
-               after["schemaVersion"].toInt() == 4;
+        if (!QFileInfo::exists(shot) || after != project.json() || after["schemaVersion"].toInt() != 4)
+            return false;
+        auto dragCaption = [&](double from, double to) {
+            auto send = [&](QEvent::Type type, double x, Qt::MouseButton button,
+                            Qt::MouseButtons buttons) {
+                QPointF point(x, 46);
+                QMouseEvent event(type, point, ribbon->mapToGlobal(point), button, buttons,
+                                  Qt::NoModifier);
+                QCoreApplication::sendEvent(ribbon, &event);
+            };
+            send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+            send(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+        };
+        double w = ribbon->width();
+        dragCaption(w - 1, w * .65);
+        int end = project.captions.first().last;
+        if (end >= project.count() || end <= project.count() / 2)
+            return false;
+        dragCaption(.32 * w, .48 * w);
+        auto moved = project.captions.first();
+        if (moved.first <= 0 || moved.last - moved.first != end)
+            return false;
+        history(true);
+        history(true);
+        return project.json() == after;
     }
     bool generationSmoke(QString shot) {
         QTemporaryDir tmp;
@@ -1630,7 +1776,21 @@ class Editor : public QMainWindow {
         if (cacheReads != reads + 1 || canvas->image != first)
             return false;
         if (gpu) {
-            if (!canvas->surface)
+            if (!canvas->surface || glFailed)
+                return false;
+            auto reference = project;
+            reference.captions.clear();
+            auto cpu = ImagePipe::frame(reference, 1, first.size());
+            double delta = 0;
+            for (int y = 0; y < cpu.height(); y += 4)
+                for (int x = 0; x < cpu.width(); x += 4) {
+                    QRgb a = cpu.pixel(x, y), b = first.pixel(x, y);
+                    delta += qAbs(qRed(a) - qRed(b)) + qAbs(qGreen(a) - qGreen(b)) +
+                             qAbs(qBlue(a) - qBlue(b));
+                }
+            delta /= 3. * ((cpu.width() + 3) / 4) * ((cpu.height() + 3) / 4);
+            qInfo() << "OpenGL mean channel difference" << delta;
+            if (delta > 5)
                 return false;
             auto pixels = canvas->surface->grabFramebuffer();
             auto oldCaptions = canvas->captions;
@@ -1869,9 +2029,12 @@ class Editor : public QMainWindow {
             addFiles(files);
         });
         auto view = menuBar()->addMenu("&View");
-        auto accelerated = view->addAction("OpenGL preview");
+        accelerated = view->addAction("OpenGL preview");
         accelerated->setCheckable(true);
-        connect(accelerated, &QAction::triggered, this, [this, accelerated](bool on) {
+        connect(accelerated, &QAction::triggered, this, [this](bool on) {
+            glFailed = false;
+            invalidateFrames();
+            request();
             bool ok = canvas->accelerate(on);
             accelerated->setChecked(on && ok);
             note(!ok  ? "OpenGL unavailable. Using CPU preview."
@@ -2167,6 +2330,20 @@ class Editor : public QMainWindow {
             });
             note("Drag gold vertices. Double-click to insert a point. Right-click to remove one.");
         });
+        button(extra, "Shape / smooth mask…", [&] {
+            if (row() < 0)
+                return;
+            bool ok = false;
+            auto choice = QInputDialog::getItem(
+                this, "Portal mask", "Shape",
+                {"Ellipse", "Rounded rectangle", "Hexagon", "Smooth current polygon"}, 0, false, &ok);
+            if (!ok)
+                return;
+            change([&] {
+                auto &mask = steps()[row()].mask;
+                mask = shapeMask(choice, mask);
+            });
+        });
         button(extra, "Mask coordinates…", [&] {
             if (row() < 0)
                 return;
@@ -2268,6 +2445,24 @@ class Editor : public QMainWindow {
                     change([&] { project = draft; });
             },
             "Ctrl+M");
+        button(
+            trackbar, "Track 2",
+            [&] {
+                if (steps().isEmpty())
+                    return;
+                if (project.audio.file.isEmpty()) {
+                    note("Choose a WAV in Narration before adding track 2.");
+                    return;
+                }
+                stop();
+                auto draft = project;
+                int frame = timeline->value();
+                if (audioDialog(this, draft, frame, true)) {
+                    change([&] { project = draft; });
+                    seek(frame);
+                }
+            },
+            "Ctrl+Shift+M");
         trackbar->addWidget(tracks);
         tracks->setMinimumWidth(0);
         tracks->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
@@ -2286,6 +2481,15 @@ class Editor : public QMainWindow {
         connect(mute, &QCheckBox::toggled, this, adjustVolume);
         connect(volume, &QSlider::valueChanged, this, adjustVolume);
         layout->addWidget(ribbon);
+        ribbon->retime = [&](int i, int first, int last) {
+            if (i < 0 || i >= project.captions.size())
+                return;
+            change([&] {
+                project.captions[i].first = first;
+                project.captions[i].last = last;
+            });
+            seek(first);
+        };
         ribbon->seek = [&](int x) {
             stop();
             edit = false;
@@ -2386,6 +2590,10 @@ class Editor : public QMainWindow {
 };
 } // namespace oz
 int main(int argc, char **argv) {
+    if (argc > 1 && QString::fromLocal8Bit(argv[1]) == "image-worker-gl") {
+        QGuiApplication app(argc, argv);
+        return oz::serveImages(true);
+    }
     if (argc > 1 && QStringList{"image-worker", "render", "align", "batch", "journey", "expand",
                                 "template", "apply-template"}
                         .contains(QString::fromLocal8Bit(argv[1]))) {
