@@ -1,5 +1,6 @@
 #include "controls.h"
 #include "core/studio.h"
+#include "exportprofile.h"
 #include "imagepipe.h"
 #include <QApplication>
 #include <QBoxLayout>
@@ -975,26 +976,20 @@ class Editor : public QMainWindow {
         if (steps().empty())
             return;
         guard([&] {
-            QString preset = QInputDialog::getItem(
-                this, "Export", "Output profile",
-                {"1080p-webm", "720p-webm", "2160p-webm", "png-sequence"}, 0, false);
+            QString preset = QInputDialog::getItem(this, "Export", "Output profile",
+                                                   ExportProfile::names(), 0, false);
             if (preset.isEmpty())
                 return;
+            auto profile = ExportProfile::resolve(preset, {project.w, project.h});
+            auto suffix = profile.suffix;
             auto out = QFileDialog::getSaveFileName(
-                this, "Choose new output", preset == "png-sequence" ? "Frames" : "Journey.webm");
+                this, "Choose new output", suffix.isEmpty() ? QString("Frames") : "Journey" + suffix,
+                suffix.isEmpty() ? QString() : "Video (*" + suffix + ")");
             if (out.isEmpty())
                 return;
-            if (preset != "png-sequence" && !out.endsWith(".webm", Qt::CaseInsensitive))
-                out += ".webm";
-            QSize estimate(project.w, project.h);
-            if (preset != "png-sequence") {
-                int side = preset == "720p-webm" ? 1280 : preset == "2160p-webm" ? 3840 : 1920;
-                estimate.scale(side, side, Qt::KeepAspectRatio);
-                if (qint64(estimate.width()) * estimate.height() > 8294400)
-                    estimate.scale(2880, 2880, Qt::KeepAspectRatio);
-                estimate.setWidth(estimate.width() & ~1);
-                estimate.setHeight(estimate.height() & ~1);
-            }
+            if (!suffix.isEmpty() && !out.endsWith(suffix, Qt::CaseInsensitive))
+                out += suffix;
+            QSize estimate = profile.size;
             qint64 total = qint64(estimate.width()) * estimate.height() * 4 * project.count();
             if (QMessageBox::question(this, "Confirm export",
                                       QString("%1 frames at %2 × %3. Allow up to %4 GiB for frame "

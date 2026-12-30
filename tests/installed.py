@@ -103,9 +103,10 @@ def qualify(install, demo, evidence):
         # Qt can shrink the window to the editor minimum on small runner desktops.
         if width < 910 * 1.5 or height < 630 * 1.5:
             raise ValueError(f"Unexpected scaled screenshot: {width} x {height}")
-        output = Path(scratch) / "Export Ω.webm"
+        container, codec = ("mp4", "h264") if demo == "Journey" else ("webm", "vp9")
+        output = Path(scratch) / f"Export Ω.{container}"
         start = time.monotonic()
-        progress = run("omegazoom", "render", "--project", project, "--preset", "1080p-webm",
+        progress = run("omegazoom", "render", "--project", project, "--preset", f"1080p-{container}",
                        "--out", output)
         elapsed = time.monotonic() - start
         (evidence / "progress.jsonl").write_bytes(progress)
@@ -113,12 +114,12 @@ def qualify(install, demo, evidence):
                                "-show_format", "-of", "json", output))
         stream = probe["streams"][0]
         actual = [stream[k] for k in ("codec_name", "width", "height", "r_frame_rate", "nb_read_frames")]
-        if actual != ["vp9", 1920, 1080, "30/1", str(frames)]:
+        if actual != [codec, 1920, 1080, "30/1", str(frames)]:
             raise ValueError(actual)
         duration = float(probe["format"]["duration"])
         if abs(duration - frames / 30) > 0.001:
             raise ValueError(duration)
-        result = dict(demo=demo, frames=frames, seconds=duration, render_seconds=round(elapsed, 2),
+        result = dict(demo=demo, codec=codec, frames=frames, seconds=duration, render_seconds=round(elapsed, 2),
                       screenshot=[width, height], sha256=hashlib.sha256(output.read_bytes()).hexdigest())
         if demo == "InfiniteBook":
             result["loop_rgb_differences"] = seam(run, output)

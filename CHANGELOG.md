@@ -1,3 +1,9 @@
+# 1.1.0 • Offline MP4 export
+
+- Added 720p and 1080p H.264 MP4 with optional 48 kHz AAC, fast start and seek verification. WebM remains the default.
+- Shared output sizing between the editor and worker. Existing projects and PNG checkpoints retain their format.
+- Added MP4 tests for portrait, narration, output preservation and installed Windows codecs.
+
 # 1.0.1 • Inspector layout
 
 - Install into a version-specific directory to preserve runtime DLLs during major upgrades.

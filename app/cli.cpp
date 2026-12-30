@@ -1,4 +1,5 @@
 #include "core/studio.h"
+#include "exportprofile.h"
 #include <csignal>
 namespace oz {
 static volatile std::sig_atomic_t stopped = 0;
@@ -113,22 +114,23 @@ int cli(QStringList args) {
         status = 2;
         check(cmd == "render", "Use validate, inspect or render --project folder.ozm");
         auto preset = arg("preset", "1080p-webm");
-        bool png = preset == "png-sequence";
-        QSize size(p.w, p.h);
         status = 4;
+        auto profile = ExportProfile::resolve(preset, {p.w, p.h});
+        bool png = profile.suffix.isEmpty(), mp4 = profile.suffix == ".mp4";
+        QSize size = profile.size;
+        QString videoEncoder = "libvpx-vp9";
+        QString audioEncoder = mp4 ? "aac" : "libopus";
         if (!png) {
-            check(preset == "720p-webm" || preset == "1080p-webm" || preset == "2160p-webm",
-                  "Unsupported preset");
-            int side = preset == "720p-webm" ? 1280 : preset == "2160p-webm" ? 3840 : 1920;
-            size.scale(side, side, Qt::KeepAspectRatio);
-            if (qint64(size.width()) * size.height() > 8294400)
-                size.scale(2880, 2880, Qt::KeepAspectRatio);
-            size.setWidth(size.width() & ~1);
-            size.setHeight(size.height() & ~1);
             auto capabilities = run("ffmpeg", {"-hide_banner", "-encoders"});
-            check(p.audio.file.isEmpty() || capabilities.contains("libopus"),
-                  "This FFmpeg lacks the Opus audio encoder");
-            check(capabilities.contains("libvpx-vp9"), "VP9 unavailable. Use png-sequence.");
+            auto available = [&](const QString &name) {
+                return capabilities.contains(" " + name.toUtf8() + " ");
+            };
+            if (mp4)
+                videoEncoder = available("libopenh264") ? "libopenh264" : "libx264";
+            check(available(videoEncoder),
+                  mp4 ? "H.264 unavailable. Try WebM or PNG." : "VP9 unavailable. Use png-sequence.");
+            check(p.audio.file.isEmpty() || available(audioEncoder),
+                  "Missing audio encoder: " + audioEncoder);
         }
         status = 6;
         check(!arg("out").isEmpty(), "Specify --out");
@@ -232,7 +234,7 @@ int cli(QStringList args) {
                 filter += ",afade=t=in:st=" + number(a.delay) + ":d=" + number(a.fade) +
                           ",afade=t=out:st=" + number(p.seconds - a.fade) + ":d=" + number(a.fade);
             encode << "-i" << a.file << "-map" << "0:v:0" << "-map" << "1:a:0" << "-af" << filter
-                   << "-c:a" << "libopus" << "-b:a" << "128k";
+                   << "-c:a" << audioEncoder << "-b:a" << "128k";
         }
         encode << "-t" << QString::number(p.seconds);
         encode += QStringList{"-vf",
@@ -244,34 +246,36 @@ int cli(QStringList args) {
                               "-color_trc",
                               "iec61966-2-1",
                               "-c:v",
-                              "libvpx-vp9",
-                              "-deadline",
-                              "realtime",
-                              "-cpu-used",
-                              "6",
+                              videoEncoder,
                               "-threads",
-                              "4",
-                              "-row-mt",
-                              "1",
-                              "-crf",
-                              "25",
-                              "-b:v",
-                              "0",
-                              "-f",
-                              "webm",
-                              tmp};
+                              "4"};
+        if (mp4) {
+            encode << "-g" << QString::number(p.fps * 2);
+            if (videoEncoder == "libopenh264")
+                encode << "-b:v" << (preset == "720p-mp4" ? "6M" : "12M") << "-allow_skip_frames"
+                       << "0";
+            else
+                encode << "-preset" << "fast" << "-crf" << "18";
+            encode << "-movflags" << "+faststart" << "-f" << "mp4";
+        } else {
+            encode << "-deadline" << "realtime" << "-cpu-used" << "6" << "-row-mt" << "1"
+                   << "-crf" << "25" << "-b:v" << "0" << "-f" << "webm";
+        }
+        encode << tmp;
         run("ffmpeg", encode);
         auto probe =
             run("ffprobe", {"-v", "error", "-count_frames", "-show_streams", "-of", "json", tmp});
         auto streams = QJsonDocument::fromJson(probe).object()["streams"].toArray();
         if (!p.audio.file.isEmpty()) {
             auto audio = streams.at(1).toObject();
-            check(audio["codec_name"] == "opus" && audio["sample_rate"].toString() == "48000" &&
+            check(audio["codec_name"] == (mp4 ? "aac" : "opus") &&
+                      audio["sample_rate"].toString() == "48000" &&
                       audio["nb_read_frames"].toString().toInt() > 0,
                   "Audio verification failed");
         }
         auto stream = streams.at(0).toObject();
-        check(stream["codec_name"] == "vp9" && stream["width"].toInt() == size.width() &&
+        check(stream["codec_name"] == (mp4 ? "h264" : "vp9") && stream["pix_fmt"] == "yuv420p" &&
+                  stream["width"].toInt() == size.width() &&
                   stream["height"].toInt() == size.height() &&
                   stream["nb_read_frames"].toString().toInt() == p.count() &&
                   stream["r_frame_rate"].toString() == QString::number(p.fps) + "/1",

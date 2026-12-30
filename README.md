@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.0.1-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.0.1-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.1.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.1.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and three demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.0.1-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading from 0.2.0.
+For a silent install use `msiexec /i OmegaZoom-1.1.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -18,16 +18,20 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 4. Set duration and fps. Weight zero assigns time by log magnification. A positive weight replaces that segment's automatic weight. Hold is in seconds at the start of a step. A ping-pong journey spends half its duration on each leg.
 5. Press **Space** for playback. Click the segment strip or scrub below it to seek. Press **F** to return to placement. **Branch** duplicates the current sequence with independent placements. Reused artwork shares fit, overlays, exposure and warmth across routes. Double-click a child in **Route connections** to jump to it.
 6. Save with **Ctrl+S**. Open the resulting folder's project.json to edit. Use **Package** to embed assets in a new .ozmp file before moving to another PC. Opening a package extracts it alongside the archive into a new .ozm folder.
-7. **Ctrl+E** starts a separate worker. Use a fresh output filename for WebM or a fresh directory name for PNG. Leave the scratch folder beside the output while exporting. Cancel preserves committed checkpoints. Reselect the same destination to resume a matching job.
+7. **Ctrl+E** starts a separate worker. Use a fresh output filename for MP4 or WebM or a fresh directory name for PNG. Leave the scratch folder beside the output while exporting. Cancel preserves committed checkpoints. Reselect the same destination to resume a matching job.
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
+
+## Export an MP4
+
+Open **Export** (Ctrl+E) and select **1080p-mp4** or **720p-mp4**. Choose a new filename. MP4 uses H.264 with 8-bit 4:2:0 color and places playback metadata at the front of the file. The movie is silent unless you attach narration. Captions are rendered into the picture. The folder beside the destination holds temporary frames until verification completes. Windows includes all required codecs. Linux development builds need FFmpeg with libopenh264 or libx264 and the AAC encoder for narration.
 
 ## V1 editing and review
 
 - Press F1 for help. Import a folder or a selection. Preview resolution adapts during playback. Ctrl+Left and Ctrl+Right step through frames.
 - Ctrl+K opens camera keyframes. Add offsets along a move and adjust pan, zoom stops and angle. In placement mode drag gold mask vertices, double-click to insert and right-click to remove. Focus the canvas and use arrows to nudge a portal.
 - Ctrl+G opens the route map. Ctrl+R checks source files and framing. Use the View menu for guides and high contrast.
-- Ctrl+T adds captions. Review font coverage on the export PC because glyphs depend on installed fonts. Ctrl+M attaches one local mono or stereo PCM WAV with timing, gain and fade controls. Playback in the editor is silent. Only WebM carries audio.
+- Ctrl+T adds captions. Review font coverage on the export PC because glyphs depend on installed fonts. Ctrl+M attaches one local mono or stereo PCM WAV with timing, gain and fade controls. Playback in the editor is silent. MP4 uses AAC audio. WebM uses Opus. Both encode at 48 kHz.
 - Pause or cancel while producing frames. CLI users can pass `--control path.txt` and write `pause`, `run` or `cancel` to that file. Final encoding may take additional time.
 
 ## Build on Windows x64
@@ -41,7 +45,7 @@ ctest --preset windows
 build/windows/omegazoom.exe examples/Journey.ozm
 ```
 
-Ensure the Qt bin directory is on PATH for development tests. The MSVC CI artifact is for source compatibility and excludes the encoder. For the complete offline MSI, use the [Windows packaging guide](packaging/windows/README.md). The cross-build ships a dedicated FFmpeg configuration with its own VP9 and Opus encoders and probe.
+Ensure the Qt bin directory is on PATH for development tests. The MSVC CI artifact is for source compatibility and excludes the encoder. For the complete offline MSI, use the [Windows packaging guide](packaging/windows/README.md). The cross-build ships a dedicated FFmpeg configuration with its own OpenH264, AAC, VP9 and Opus encoders and probe.
 
 ## Build on Linux
 
@@ -59,6 +63,7 @@ build/release/omegazoom examples/Journey.ozm
 ```sh
 omegazoom inspect --project examples/Journey.ozm --json
 omegazoom validate --project examples/InfiniteBook.ozm
+omegazoom render --project examples/Journey.ozm --preset 1080p-mp4 --out journey.mp4
 omegazoom render --project examples/Journey.ozm --route main --preset 1080p-webm --out journey.webm
 omegazoom render --project examples/Five.ozm --preset 720p-webm --out small.webm
 omegazoom render --project examples/Five.ozm --preset png-sequence --out frames --resume
@@ -77,6 +82,6 @@ A job stores a snapshot, hashes and a checksum per committed PNG. A checkpoint c
 ## Limits of this build
 
 - 32 million pixels per raster, extended to 256 million for normal-orientation JPEGs with regional decoding. WebP files and portable assets have a 128 MiB limit. SVG uses a constrained 2 MiB subset with shapes, groups, paths and gradients. Convert text to paths. Scripts, embedded images, stylesheets and external references are rejected.
-- Canvas presets are 1920×1080, 1080×1920 and 1080 square. WebM profiles fit the long edge to 3840, 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. The 2160p-webm preset needs considerable disk space for intermediate PNGs.
+- Canvas presets are 1920×1080, 1080×1920 and 1080 square. MP4 profiles fit the long edge to 1920 or 1280. WebM profiles fit the long edge to 3840, 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. The 2160p-webm preset needs considerable disk space for intermediate PNGs.
 - A route has up to 4096 steps. Each frame draws up to 16 visible levels. An illustrated loop works best with nested portals well below full size. Large rotation can reveal the backdrop. Review the rendered transition visually.
 - This is a developer build. Installation, commercial redistribution, accessibility and low-memory targets still require qualification.

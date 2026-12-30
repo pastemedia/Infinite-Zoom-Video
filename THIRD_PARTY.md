@@ -1,8 +1,14 @@
 # Third-party inventory for development
 
-## Windows offline MSI 1.0.1
+## Windows offline MSI 1.1.0
 
 The MSI is a separate distribution from the Linux test build. It embeds Qt Base and Qt SVG 6.12.1, the MinGW runtime, libarchive 3.8.12, WebP 1.6.0, libvpx 1.17.0, Opus 1.6.1 and the transitive DLLs selected by the PE import scan. FFmpeg and FFprobe are built from unmodified FFmpeg 7.1.2 source with networking disabled. The sources.sha256 manifest in packaging/windows identifies the exact SDK packages and FFmpeg archive. The installed licenses folder, NOTICE.txt and SHA256SUMS.txt describe the binary payload.
+
+### H.264 and AAC
+
+The installed FFmpeg uses [OpenH264 2.7.0](https://github.com/cisco/openh264/tree/v2.7.0) from the [MSYS2 UCRT64 2.7.0-1 build](https://github.com/msys2/msys2-autobuild/actions/runs/40131125852/job/120982871037). This is a third-party build. The package is pinned in sources.sha256. No local patches were applied. The BSD-2-Clause notice is installed in licenses/openh264/LICENSE. The SHA-256 of libopenh264-8.dll is `f0b0390827ca093d8dba38910f196b1bf1bc5b16abba0931de86dd040f233da3`. AAC uses FFmpeg's native encoder. The MSI excludes libx264.
+
+Codec patent rights are separate from the software licenses. Do not assume coverage under Cisco's binary distribution arrangement. Review H.264 and AAC licensing for intended markets and distribution before commercial release.
 
 ## Linux development host
 
@@ -11,7 +17,7 @@ The MSI is a separate distribution from the Linux test build. It embeds Qt Base 
 | Qt Base and SVG | 6.8.2, dynamically linked | UI, geometry, images, SVG, processes |
 | libwebp | Debian 1.5.0 | WebP decode |
 | libarchive | Debian 3.7.4 | Portable ZIP files |
-| FFmpeg and FFprobe | Host command-line tools | VP9 encoding, output validation |
+| FFmpeg and FFprobe | Host command-line tools | H.264, AAC, VP9 and Opus encoding, output validation |
 | vcpkg | ef7dbf94b9198bc58f45951adcf1f041fcbc5ea0 | Windows manifest baseline |
 | Inno Setup | 6 series, script only | Installer candidate |
 

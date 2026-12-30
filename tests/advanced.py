@@ -39,6 +39,26 @@ with tempfile.TemporaryDirectory() as td:
     assert streams[0]["nb_read_frames"]=="48" and streams[1]["codec_name"]=="opus"
     pcm=sp.check_output(["ffmpeg","-v","error","-i",exported,"-map","0:a","-ac","1","-ar","48000","-f","s16le","-"])
     assert abs(len(pcm)//2-96000)<=1, len(pcm)
+    mp4=root/"review Ω.mp4"
+    run("render","--project",copy,"--preset","720p-mp4","--out",mp4)
+    data=mp4.read_bytes()
+    assert data[4:8]==b"ftyp" and data.index(b"moov") < data.index(b"mdat")
+    streams=json.loads(sp.check_output(["ffprobe","-v","error","-show_streams","-count_frames","-of","json",mp4]))["streams"]
+    video,sound=streams
+    assert (video["codec_name"],video["pix_fmt"],video["width"],video["height"])==("h264","yuv420p",1280,720)
+    assert video["nb_read_frames"]=="48" and video["r_frame_rate"]=="24/1"
+    assert sound["codec_name"]=="aac" and sound["sample_rate"]=="48000"
+    assert abs(float(sound["duration"])-2)<1/24
+    run("render","--project",copy,"--preset","720p-mp4","--out",mp4,code=6)
+    assert mp4.read_bytes()==data
+    silent=root/"silent.mp4"
+    slim=src.copy()
+    slim.update(width=216,height=384,seconds=1,audio={})
+    manifest.write_text(json.dumps(slim))
+    run("render","--project",folder,"--preset","1080p-mp4","--out",silent)
+    streams=json.loads(sp.check_output(["ffprobe","-v","error","-show_streams","-count_frames","-of","json",silent]))["streams"]
+    assert len(streams)==1 and streams[0]["nb_read_frames"]=="24"
+    assert (streams[0]["width"],streams[0]["height"])==(1080,1920)
     seq=root/"seq"
     control=root/"control"
     control.write_text("pause")
@@ -61,4 +81,4 @@ with tempfile.TemporaryDirectory() as td:
     step["keys"].reverse()
     manifest.write_text(json.dumps(src))
     run("validate","--project",folder,code=2)
-    print("PASS: key validation, caption boundaries, WAV package, 48-frame VP9, 96000 samples, pause/cancel/resume")
+    print("PASS: key validation, caption boundaries, WAV package, H.264/AAC, silent portrait MP4, 48-frame VP9, 96000 samples, pause/cancel/resume")

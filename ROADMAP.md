@@ -1,6 +1,6 @@
 # V1 scope and remaining checks
 
-The 1.0.1 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
+The 1.1.0 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
 
 ## Qualification before production distribution
 
@@ -11,4 +11,4 @@ The 1.0.1 installer is an unsigned release candidate for the still-image and SVG
 
 ## Optional media
 
-The candidate includes 4K WebM, caption overlays and a single WAV track for export. Live audio monitoring, multi-track audio, video layers, automatic alignment, perspective transforms and MP4/H.264 remain outside the guaranteed still-image and SVG scope.
+The candidate includes 720p and 1080p H.264/AAC MP4, 4K WebM, caption overlays and a single WAV track for export. Live audio monitoring, multi-track audio, video layers, automatic alignment and perspective transforms remain outside the guaranteed still-image and SVG scope.

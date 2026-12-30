@@ -10,7 +10,7 @@ python tests/advanced.py build/release/omegazoom
 python tests/export.py build/release/omegazoom build/export-qualification
 ```
 
-The advanced suite requires libopus support in FFmpeg. It tests key ordering, caption timing, WAV packaging, decoded audio duration and cooperative export controls. Use a fresh qualification destination. Integration tests use temporary files, kill their own worker, damage a saved PNG, reject a changed snapshot, resume the unchanged job, count the resulting frames, test portable packages, try path traversal entries and check missing asset errors. Export qualification takes several minutes and needs scratch space.
+The advanced suite requires libopus, AAC and libopenh264 or libx264 support in FFmpeg. It verifies H.264/AAC, fast start, portrait MP4 and refusal to overwrite a completed video. It tests key ordering, caption timing, WAV packaging, decoded audio duration and cooperative export controls. Use a fresh qualification destination. Integration tests use temporary files, kill their own worker, damage a saved PNG, reject a changed snapshot, resume the unchanged job, count the resulting frames, test portable packages, try path traversal entries and check missing asset errors. Export qualification takes several minutes and needs scratch space.
 
 Before a release, repeat on clean Windows x64 installations. Include disconnected install, 4 GB and 8 GB machines, Unicode paths, missing codecs, long projects, disk exhaustion, forced termination during autosave, locked output, corrupt image and SVG files, upgrade/repair/uninstall and non-admin operation. Check resource peaks and frame timing. Review all transitions in motion and by frame stepping. Have a new operator complete the ten-image workflow without CLI help. Record platform, build ID, test results, and reproduction steps for each failure.
 
@@ -20,12 +20,12 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 1.0.1 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 1.1.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
-Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders a 1080p WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
+Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\1.0.1" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\1.1.0" Journey
 ```

@@ -1,7 +1,7 @@
 # Windows x64 offline installer
 
-The 1.0.1 MSI embeds its cabinet and installs per user into
-`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\1.0.1`. Windows Installer creates the Start menu shortcut
+The 1.1.0 MSI embeds its cabinet and installs per user into
+`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\1.1.0`. Windows Installer creates the Start menu shortcut
 and the Open With entry for .ozmp. Use Installed apps to repair or uninstall.
 Keep projects outside that directory. This development MSI is unsigned.
 
@@ -27,7 +27,7 @@ runtime libraries. stage.py walks PE imports recursively for the app, helpers
 and explicitly loaded plugins. Only Windows inbox libraries may remain in the
 printed list of system imports. Verify this list whenever packages change.
 The installer ships component notices, checksums, examples and qt.conf.
-FFmpeg only needs local PNG and WAV input, VP9, Opus, WebM, and raw frames over a pipe.
+FFmpeg only needs local PNG and WAV input, H.264, AAC, MP4, VP9, Opus, WebM, and raw frames over a pipe.
 The VP9 superframe filters and pipe are required for muxing and verification.
 
 ## Test the exact artifact
@@ -36,14 +36,14 @@ On a disposable clean Windows x64 user profile, run from PowerShell with an
 absolute path to the installer. Its .sha256 file must be alongside it.
 
 ```powershell
-./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-1.0.1-Windows-x64.msi
+./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-1.1.0-Windows-x64.msi
 ```
 
 The test temporarily limits PATH to system directories, installs the MSI,
 checks all files, runs the normal Windows GUI, edits a scale and tests undo/redo,
-reopens a portable project and verifies a 300-frame VP9 render with camera keys, captions and Opus audio. It exercises MSI
+reopens a portable project and verifies 300-frame VP9/Opus and H.264/AAC renders with camera keys and captions. It exercises MSI
 repair and uninstallation, then checks that the external project survived.
-With the 0.2.0 or 1.0.0 MSI and checksum alongside the new installer it also tests upgrade and file integrity. Use PowerShell 7. It refuses to run if a previous installation is present. Run it in a clean
+With the 0.2.0, 1.0.0 or 1.0.1 MSI and checksum alongside the new installer it also tests upgrade and file integrity. Use PowerShell 7. It refuses to run if a previous installation is present. Run it in a clean
 working directory. The windows-x64 distribution branch runs this test through
 the workflow in check-installer.yml. The MSVC build on main is a separate
 source compatibility check.

@@ -147,8 +147,9 @@ inline bool audioDialog(QWidget *parent, Project &p) {
     QDialog dialog(parent);
     dialog.setWindowTitle("Narration and soundtrack");
     auto form = new QFormLayout(&dialog);
-    auto guide = new QLabel("Choose a local WAV you have rights to use. WebM export mixes this track "
-                            "at 48 kHz. Preview and PNG sequences are silent.");
+    auto guide =
+        new QLabel("Choose a local WAV you have rights to use. MP4 and WebM export mix this track "
+                   "at 48 kHz. Preview and PNG sequences are silent.");
     guide->setWordWrap(true);
     form->addRow(guide);
     auto choose = new QPushButton("Choose WAV…");
