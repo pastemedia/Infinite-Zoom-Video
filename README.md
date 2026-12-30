@@ -1,6 +1,8 @@
-# Omega Infinite Zoom Studio 4.0.0 • Windows x64
+# Omega Infinite Zoom Studio 5.0.0 • Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-4.0.0-Windows-x64.msi) · [Source and documentation](https://github.com/pastemedia/Infinite-Zoom-Video/tree/main)
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-5.0.0-Windows-x64.msi) · [Source and documentation](https://github.com/pastemedia/Infinite-Zoom-Video/tree/main)
+
+Try Ctrl+Shift+L for spatial paths, motion presets and lens effects. Choose Journey for semantic masks and three-plane separation, and 8k-png for 8K sequences.
 
 Press Ctrl+Shift+D to edit camera paths and speed ramps. Journey includes local photo depth, neural border expansion and loop optimization. Press Ctrl+Shift+L for perspective, focus and curves. The 4K MP4 profile tries NVIDIA, Intel and AMD hardware and falls back to software.
 
@@ -14,6 +16,6 @@ This per-user development installer for Windows 10 and 11 x64 includes the edito
 
 The PowerShell script is intended for CI only. It tests and removes the installed copy.
 
-**Skip 2.8.0** Its Windows editor fails to launch. Installing 4.0.0 upgrades that version directly.
+**Skip 2.8.0** Its Windows editor fails to launch. Installing 5.0.0 upgrades that version directly.
 
-Use 4.0.0 for both upgrades and new installations. The earlier installers are retained for upgrade regression tests. Version 1.0.0 can lose runtime files during an upgrade from 0.2.0.
+Use 5.0.0 for both upgrades and new installations. The earlier installers are retained for upgrade regression tests. Version 1.0.0 can lose runtime files during an upgrade from 0.2.0.
