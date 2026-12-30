@@ -3,7 +3,7 @@
 
 namespace oz {
 // Owned by the UI thread. The editor resets the cache on project edits.
-// A frame only depends on the visible branch and at most 16 nested levels.
+// A frame only depends on the visible branch and bounded visible descendants.
 class FrameCache {
     struct Source {
         QString path;
@@ -37,14 +37,21 @@ class FrameCache {
                 remember(v.file);
         Route route(project);
         int start = route.at(frame).index;
-        for (int depth = 0; depth < 16; depth++) {
+        for (int depth = 0; depth < maxVisibleLevels; depth++) {
             int index = (start + depth) % route.steps.size();
             const Step &step = route.steps.at(index);
             const auto &scene = project.scenes.constFind(step.scene).value();
+            for (auto &port : step.portals) {
+                auto &other = project.scenes.constFind(port.scene).value();
+                remember(other.file);
+                for (auto &file : other.overlays)
+                    remember(file);
+            }
             remember(scene.file);
             for (const auto &file : scene.overlays)
                 remember(file);
-            if ((index + 1 == route.steps.size() && route.mode != "Loop") ||
+            if ((depth > 0 && index == start) ||
+                (index + 1 == route.steps.size() && route.mode != "Loop") ||
                 (depth && step.transition == "Dissolve"))
                 break;
         }

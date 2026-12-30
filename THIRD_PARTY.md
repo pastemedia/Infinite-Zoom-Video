@@ -1,6 +1,6 @@
 # Third-party inventory for development
 
-## Windows offline MSI 3.0.0
+## Windows offline MSI 4.0.0
 
 The MSI is a separate distribution from the Linux test build. It embeds Qt Base (including OpenGL and OpenGL Widgets) and Qt SVG 6.12.1, the MinGW runtime, libarchive 3.8.12, WebP 1.6.0, libvpx 1.17.0, Opus 1.6.1 and the transitive DLLs selected by the PE import scan. FFmpeg and FFprobe are built from unmodified FFmpeg 7.1.2 source with networking disabled. The sources.sha256 manifest in packaging/windows identifies the exact SDK packages and FFmpeg archive. The installed licenses folder, NOTICE.txt and SHA256SUMS.txt describe the binary payload.
 
@@ -40,3 +40,5 @@ Before distributing binaries, audit the exact shipped Qt modules and applicable 
 - FFmpeg nv-codec-headers n12.2.72.0, NVIDIA permissive header license. A supported NVIDIA driver provides the optional hardware interface. No driver is included.
 
 See packaging/windows/extras.py for pinned downloads and SHA-256 values. Editing, inference and exports use local files.
+
+The 4.0 Windows build uses MSYS2 UCRT64 libvpl 2.15.0 (Intel dispatcher) and amf-headers 1.4.36.0 (AMD). The installer includes the dispatcher and license files in licenses/libvpl and licenses/amf-headers. The vendor hardware interfaces depend on the user's display driver. The software fallback requires no additional vendor software.

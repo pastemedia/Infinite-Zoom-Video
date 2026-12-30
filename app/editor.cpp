@@ -5,8 +5,11 @@
 #include "exportprofile.h"
 #include "framecache.h"
 #include "imagepipe.h"
+#include "matte.h"
 #include "narration.h"
 #include "perspective.h"
+#include "portals.h"
+#include <QActionGroup>
 #include <QApplication>
 #include <QBoxLayout>
 #include <QCheckBox>
@@ -14,6 +17,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -25,6 +29,7 @@
 #include <QGraphicsView>
 #include <QHeaderView>
 #include <QInputDialog>
+#include <QKeySequenceEdit>
 #include <QLabel>
 #include <QListWidget>
 #include <QMainWindow>
@@ -38,6 +43,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QShortcut>
 #include <QSlider>
 #include <QSpinBox>
@@ -426,11 +432,11 @@ class Ribbon : public QWidget {
     int movingKey = -1;
     QList<QImage> posters;
     bool videoDrag = false;
-    int videoTop = 53;
+    int videoTop = 53, laneHeight = 20;
     std::function<void(int, int, int, int)> moveClip;
     std::function<void(int)> editClip;
     std::function<void(QString, int)> addClip;
-    int lane(double y) const { return y < videoTop ? -1 : int(y - videoTop) / 20; }
+    int lane(double y) const { return y < videoTop ? -1 : int(y - videoTop) / laneHeight; }
     static QString dropped(const QMimeData *data) {
         auto urls = data->urls();
         if (urls.size() != 1 || !urls.first().isLocalFile())
@@ -486,7 +492,7 @@ class Ribbon : public QWidget {
             const auto &v = clips[i];
             double x = e->position().x(), a = double(v.first) * width() / total,
                    b = double(v.last) * width() / total;
-            if (e->position().y() - videoTop - i * 20 >= 10) {
+            if (e->position().y() - videoTop - i * laneHeight >= laneHeight - 10) {
                 double nearest = 6;
                 for (int j = 0; j < v.motion.size(); ++j) {
                     double px = (v.first + (v.last - v.first - 1) * v.motion[j].percent / 100.) *
@@ -510,7 +516,7 @@ class Ribbon : public QWidget {
                 double grip = qMin(7., (b - a) / 3);
                 handle = x <= a + grip ? -1 : x >= b - grip ? 1 : 0;
                 double fade = double(v.transitionFrames) * width() / total;
-                if (fade > 0 && e->position().y() - videoTop - i * 20 < 9) {
+                if (fade > 0 && e->position().y() - videoTop - i * laneHeight < 9) {
                     if (qAbs(x - a - fade) <= 5)
                         handle = -2;
                     else if (qAbs(x - b + fade) <= 5)
@@ -691,17 +697,19 @@ class Ribbon : public QWidget {
         int bottom = videoTop;
         for (int i = 0; i < clips.size(); ++i) {
             const auto &video = clips[i];
-            p.fillRect(0, bottom, width(), 18, QColor("#111923"));
+            p.fillRect(0, bottom, width(), laneHeight - 2, QColor("#111923"));
             QRect band(qRound(double(video.first) * width() / total), bottom,
-                       qMax(1, qRound(double(video.last - video.first) * width() / total)), 18);
+                       qMax(1, qRound(double(video.last - video.first) * width() / total)),
+                       laneHeight - 2);
             p.fillRect(band, QColor(videoDrag && drag == i ? "#bd763c"
                                     : i % 2                ? "#415990"
                                                            : "#235e82"));
             if (band.width() > 12) {
                 int fade =
                     qMin(band.width() / 2, qRound(double(video.transitionFrames) * width() / total));
-                p.fillRect(band.left(), bottom, fade, 18, QColor(255, 255, 255, 40));
-                p.fillRect(band.right() - fade + 1, bottom, fade, 18, QColor(255, 255, 255, 40));
+                p.fillRect(band.left(), bottom, fade, laneHeight - 2, QColor(255, 255, 255, 40));
+                p.fillRect(band.right() - fade + 1, bottom, fade, laneHeight - 2,
+                           QColor(255, 255, 255, 40));
                 for (int edge : {band.left() + 1, band.right() - 2})
                     p.fillRect(edge, bottom + 3, 2, 12, QColor("#b6eaff"));
             }
@@ -752,13 +760,13 @@ class Ribbon : public QWidget {
                 p.save();
                 p.setPen(Qt::NoPen);
                 p.setBrush(QColor("#6fffd2"));
-                p.drawPolygon(QPolygonF{{x - 4, bottom + 15.},
-                                        {x, bottom + 11.},
-                                        {x + 4, bottom + 15.},
-                                        {x, bottom + 19.}});
+                p.drawPolygon(QPolygonF{{x - 4, bottom + laneHeight - 5.},
+                                        {x, bottom + laneHeight - 9.},
+                                        {x + 4, bottom + laneHeight - 5.},
+                                        {x, bottom + laneHeight - 1.}});
                 p.restore();
             }
-            bottom += 20;
+            bottom += laneHeight;
         }
         p.setPen(QColor("#aab9ce"));
         int skip = qMax(1, int(std::ceil(84. * total / (fps * qMax(1, width())))));
@@ -777,12 +785,17 @@ class Editor : public QMainWindow {
     Ribbon *ribbon = new Ribbon;
     QScrollArea *trackView = new QScrollArea;
     QComboBox *magnify = new QComboBox;
+    int trackHeight = 0;
     void fitTracks() {
         int zoom = 1 << qMax(0, magnify->currentIndex());
         trackView->setHorizontalScrollBarPolicy(zoom == 1 ? Qt::ScrollBarAlwaysOff
                                                           : Qt::ScrollBarAlwaysOn);
+        trackView->setVerticalScrollBarPolicy(trackHeight ? Qt::ScrollBarAsNeeded
+                                                          : Qt::ScrollBarAlwaysOff);
         trackView->setFixedHeight(
-            ribbon->height() + (zoom == 1 ? 0 : trackView->horizontalScrollBar()->sizeHint().height()));
+            trackHeight ? qMax(60, trackHeight)
+                        : ribbon->height() +
+                              (zoom == 1 ? 0 : trackView->horizontalScrollBar()->sizeHint().height()));
         ribbon->setFixedWidth(qMin(32000, qMax(1, trackView->viewport()->width()) * zoom));
         trackView->horizontalScrollBar()->setValue(qRound(ribbon->pos * ribbon->width()) -
                                                    trackView->viewport()->width() / 2);
@@ -1280,7 +1293,7 @@ class Editor : public QMainWindow {
         ribbon->videoDrag = false;
         ribbon->fps = project.fps;
         ribbon->videoTop = project.audio.file.isEmpty() ? 53 : 92;
-        ribbon->setFixedHeight(ribbon->videoTop + int(project.clips.size()) * 20 + 20);
+        ribbon->setFixedHeight(ribbon->videoTop + int(project.clips.size()) * ribbon->laneHeight + 20);
         fitTracks();
         ribbon->titles.clear();
         for (auto &c : project.captions)
@@ -1883,17 +1896,90 @@ class Editor : public QMainWindow {
             }
         });
     }
-    void photoDepth() {
+    void photoDepth(bool place = false) {
         if (row() < 0 || worker.state() != QProcess::NotRunning) {
             note("Select a scene and finish the current job first.");
             return;
         }
         stop();
-        bool ok = false;
-        int threshold = QInputDialog::getInt(this, "Estimate photo depth",
-                                             "Foreground threshold (%) · higher selects nearer details",
-                                             50, 10, 90, 1, &ok);
-        if (!ok)
+        int threshold = 50;
+        QString file = snapshot.filePath("depth-" + uuid() + ".png");
+        bool ready = false;
+        guard([&] {
+            project.save(snapshot.path());
+            QProcess job;
+            job.start(QCoreApplication::applicationFilePath(),
+                      {"depth", "--map-only", "--project", snapshot.path(), "--step",
+                       QString::number(row() + 1), "--out", file});
+            QProgressDialog wait("Segmenting the subject locally…", "Cancel", 0, 0, this);
+            wait.setWindowModality(Qt::WindowModal);
+            wait.show();
+            QElapsedTimer timer;
+            timer.start();
+            while (!job.waitForFinished(40) && job.state() != QProcess::NotRunning) {
+                QCoreApplication::processEvents();
+                if (wait.wasCanceled() || timer.elapsed() > 120000) {
+                    job.kill();
+                    job.waitForFinished();
+                    note("Depth estimation stopped.");
+                    return;
+                }
+            }
+            wait.close();
+            check(job.exitCode() == 0 && QFileInfo::exists(file),
+                  "Depth unavailable. " + QString::fromUtf8(job.readAllStandardError()).left(200));
+            if (place) {
+                int i = row();
+                check(i < Route(project).ends.size(), "Select a scene with a child.");
+                auto depth = QImage(file).convertToFormat(QImage::Format_Grayscale8);
+                check(!depth.isNull(), "Invalid depth map");
+                // Depth-weighted subject centroid and spread in source space.
+                double x = 0, y = 0, r2 = 0, total = 0;
+                for (int j = 0; j < depth.height(); j += 2)
+                    for (int k = 0; k < depth.width(); k += 2) {
+                        double w = qMax(0, int(depth.constScanLine(j)[k]) - 150);
+                        double dx = double(k) / depth.width(), dy = double(j) / depth.height();
+                        x += w * dx;
+                        y += w * dy;
+                        r2 += w * (dx * dx + dy * dy);
+                        total += w;
+                    }
+                check(total > 0, "No subject found.");
+                x /= total;
+                y /= total;
+                auto draft = project;
+                auto &s = draft.steps()[i];
+                s.r = qBound(.12, 2 * std::sqrt(qMax(0., r2 / total - x * x - y * y)), .62);
+                s.x = qBound(0., x - .5 * s.r, 1 - s.r);
+                s.y = qBound(0., y - .5 * s.r, 1 - s.r);
+                s.quad.clear();
+                s.mask.clear();
+                s.seam = {};
+                s.transition = "Feather";
+                s.feather = 24;
+                auto size = QSize(project.w, project.h).scaled(560, 350, Qt::KeepAspectRatio);
+                auto a = ImagePipe::frame(isolatedScene(project, i), 0, size);
+                auto b = ImagePipe::frame(isolatedScene(project, (i + 1) % steps().size()), 0, size);
+                try {
+                    s.seam = seamCorrection(a, b, s);
+                } catch (const std::runtime_error &) {
+                    s.seam = {};
+                }
+                int frame = keyFrame(draft, Route(draft), i, .3);
+                QMessageBox box(
+                    QMessageBox::Question, "Depth-guided portal",
+                    "Replace the current placement, mask and seam with this subject framing?",
+                    QMessageBox::Yes | QMessageBox::No, this);
+                box.setIconPixmap(QPixmap::fromImage(ImagePipe::frame(draft, frame, size)));
+                if (box.exec() == QMessageBox::Yes) {
+                    change([&] { project = draft; }, true, i);
+                    seek(frame);
+                }
+                return;
+            }
+            ready = editMatte(this, project, row(), file, threshold);
+        });
+        if (!ready)
             return;
         auto out = QFileDialog::getSaveFileName(this, "Save a new layered project package",
                                                 "Photo depth.ozmp", "Omega package (*.ozmp)");
@@ -1903,8 +1989,8 @@ class Editor : public QMainWindow {
             out += ".ozmp";
         guard([&] {
             check(!QFileInfo::exists(out), "Choose a new package name.");
-            startExport({"depth", "--step", QString::number(row() + 1), "--threshold",
-                         QString::number(threshold), "--out", out});
+            startExport({"depth", "--depth-map", file, "--step", QString::number(row() + 1),
+                         "--threshold", QString::number(threshold), "--out", out});
             pauseButton->hide();
             note("Estimating depth locally…");
         });
@@ -2122,6 +2208,24 @@ class Editor : public QMainWindow {
             }
             dialog.accept();
         };
+        auto splice = buttons->addButton("Connect from current", QDialogButtonBox::ActionRole);
+        splice->setToolTip("Copy the active route up to the current scene and connect it to the "
+                           "selected node and its successors");
+        connect(splice, &QPushButton::clicked, &dialog, [&] {
+            auto nodes = map->selectedItems();
+            if (nodes.size() != 1 || row() < 0)
+                return;
+            auto node = nodes.first();
+            int i = row();
+            auto chain = steps().mid(0, i + 1) +
+                         project.routes.value(node->data(0).toString()).mid(node->data(1).toInt());
+            guard([&] {
+                auto next = project;
+                addRoute(next, "Connected", chain);
+                change([&] { project = next; }, true, i);
+                dialog.accept();
+            });
+        });
         connect(jump, &QPushButton::clicked, &dialog, [&] { choose(false); });
         connect(fork, &QPushButton::clicked, &dialog, [&] { choose(true); });
         QTimer::singleShot(0, &dialog, [=] {
@@ -2248,16 +2352,26 @@ class Editor : public QMainWindow {
                 Qt::QueuedConnection);
         });
     }
-    void startExport(QStringList command) {
+    struct ExportTask {
+        Project state;
+        QStringList args;
+    };
+    QList<ExportTask> renderQueue;
+    QString encoder;
+    void startExport(QStringList command, const Project *state = nullptr) {
         check(snapshot.isValid(), "No scratch directory");
-        project.save(snapshot.path());
+        (state ? *state : project).save(snapshot.path());
         controlPath = snapshot.filePath("action");
         writeFile(controlPath, "run");
         paused = false;
         progress.clear();
         batchLabel.clear();
-        if (gpuExport->isChecked())
-            command << "--gpu";
+        if (!state) {
+            if (!encoder.isEmpty())
+                command << encoder;
+            if (gpuExport->isChecked())
+                command << "--gpu";
+        }
         command << "--project" << snapshot.path() << "--control" << controlPath;
         worker.start(QCoreApplication::applicationFilePath(), command);
         check(worker.waitForStarted(), "Cannot launch worker");
@@ -2329,8 +2443,8 @@ class Editor : public QMainWindow {
         });
     }
     QString batchFolder;
-    void exportJob() {
-        if (worker.state() != QProcess::NotRunning) {
+    void exportJob(bool enqueue = false) {
+        if (!enqueue && worker.state() != QProcess::NotRunning) {
             guard([&] {
                 writeFile(controlPath, "cancel");
                 note("Cancelling after the current frame…");
@@ -2370,7 +2484,16 @@ class Editor : public QMainWindow {
                                           .arg(estimate.height())
                                           .arg(total / 1073741824., 0, 'f', 2)) != QMessageBox::Yes)
                 return;
-            startExport({"render", "--preset", preset, "--out", out, "--resume"});
+            QStringList args = {"render", "--preset", preset, "--out", out, "--resume"};
+            if (worker.state() != QProcess::NotRunning) {
+                if (!encoder.isEmpty())
+                    args << encoder;
+                if (gpuExport->isChecked())
+                    args << "--gpu";
+                renderQueue.append({project, args});
+                note(QString("%1 pending render(s)").arg(renderQueue.size()));
+            } else
+                startExport(args);
         });
     }
     void closeEvent(QCloseEvent *e) override {
@@ -2421,6 +2544,13 @@ class Editor : public QMainWindow {
             return false;
         history(false);
         return project.json() == after;
+    }
+    bool opticsSmoke(QString shot) {
+        if (steps().empty() || shot.isEmpty() || QFileInfo::exists(shot))
+            return false;
+        auto draft = project;
+        auto image = ImagePipe::frame(isolatedScene(project, 0), 0, {640, 360});
+        return optics(this, draft, 0, image, shot) && draft.steps()[0].rig.v[Rig::Orbit] == .65;
     }
     bool studioSmoke(const QString &shot) {
         if (steps().empty() || shot.isEmpty() || QFileInfo::exists(shot))
@@ -2960,12 +3090,82 @@ class Editor : public QMainWindow {
         auto tools = menuBar()->addMenu("&Journey");
         tools->addAction("Camera studio…", this, [this] { studio(); }, QKeySequence("Ctrl+Shift+D"));
         tools->addAction("Optimize loop…", this, [this] { optimizeLoop(); });
+        tools->addAction("Depth-guided portal…", this, [this] { photoDepth(true); });
         tools->addAction("Estimate photo depth…", this, [this] { photoDepth(); });
         tools->addAction("Neural border expansion…", this, [this] { generate(true, {}, true); });
+        tools->addAction(
+            "3D lens, curves & presets…", this,
+            [this] {
+                if (row() < 0 || row() >= Route(project).ends.size()) {
+                    note("Select an outgoing move.");
+                    return;
+                }
+                stop();
+                guard([&] {
+                    int i = row();
+                    auto draft = project;
+                    auto source = ImagePipe::frame(
+                        isolatedScene(project, i), 0,
+                        QSize(project.w, project.h).scaled(850, 520, Qt::KeepAspectRatio));
+                    if (optics(this, draft, i, source)) {
+                        change([&] { project = draft; }, true, i);
+                        seek(keyFrame(project, Route(project), i, .5));
+                    }
+                });
+            },
+            QKeySequence("Ctrl+Shift+L"));
+        tools->addAction("Portal destinations…", this, [this] {
+            if (row() < 0)
+                return;
+            stop();
+            guard([&] {
+                auto draft = project;
+                int i = row();
+                if (portalEditor(this, draft, i))
+                    change(
+                        [&] {
+                            draft.validate();
+                            project = draft;
+                        },
+                        true, i);
+            });
+        });
+        tools->addAction("Queue render…", this, [this] { exportJob(true); });
+        tools->addAction("Pending renders…", this, [this] {
+            QStringList files;
+            for (auto &job : renderQueue)
+                files << job.args.value(4);
+            if (files.empty()) {
+                note("No queued renders.");
+                return;
+            }
+            bool ok = false;
+            auto path = QInputDialog::getItem(
+                this, "Pending renders", "Select a pending output to remove", files, 0, false, &ok);
+            if (ok)
+                for (int j = 0; j < renderQueue.size(); j++)
+                    if (renderQueue[j].args.value(4) == path) {
+                        renderQueue.removeAt(j);
+                        break;
+                    }
+        });
+        auto engines = tools->addMenu("MP4 encoder");
+        auto group = new QActionGroup(this);
+        for (auto flag : QStringList{"", "--nvenc", "--qsv", "--amf", "--cpu-encode"}) {
+            auto item = engines->addAction(flag.isEmpty()      ? "Automatic at 4K"
+                                           : flag == "--nvenc" ? "NVIDIA NVENC"
+                                           : flag == "--qsv"   ? "Intel Quick Sync"
+                                           : flag == "--amf"   ? "AMD AMF"
+                                                               : "Software");
+            group->addAction(item);
+            item->setCheckable(true);
+            item->setChecked(flag.isEmpty());
+            connect(item, &QAction::triggered, this, [this, flag] { encoder = flag; });
+        }
         gpuExport = tools->addAction("Render exports with OpenGL");
         gpuExport->setCheckable(true);
         gpuExport->setToolTip(
-            "Use the graphics driver for artwork. 4K MP4 tries NVIDIA NVENC with CPU fallback.");
+            "Use the graphics driver for artwork. 4K MP4 tries NVIDIA, Intel and AMD before software.");
         tools->addAction(
             "Automatic journey…", this, [&] { generate(false); }, QKeySequence("Ctrl+Shift+J"));
         tools->addAction("Expand artwork…", this, [&] { generate(true); });
@@ -3097,10 +3297,20 @@ class Editor : public QMainWindow {
                     "resume after interruption.");
             },
             QKeySequence("F1"));
-        auto split = new QSplitter;
+        auto split = new QMainWindow;
+        split->setDockOptions(QMainWindow::AllowTabbedDocks | QMainWindow::AllowNestedDocks);
+        auto dock = [&](QWidget *widget, QString name, Qt::DockWidgetArea area) {
+            auto panel = new QDockWidget(name, split);
+            panel->setObjectName(name);
+            panel->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+            panel->setWidget(widget);
+            split->addDockWidget(area, panel);
+            view->addAction(panel->toggleViewAction());
+            return panel;
+        };
         layout->addWidget(split, 1);
         auto left = new QWidget;
-        split->addWidget(left);
+        auto scenesPanel = dock(left, "Scene browser", Qt::LeftDockWidgetArea);
         auto nav = new QVBoxLayout(left);
         nav->setSpacing(5);
         nav->addWidget(heading("SCENES"));
@@ -3199,7 +3409,7 @@ class Editor : public QMainWindow {
         auto demosButton = button(more, "Open demo", [this] { gallery({}, true); });
         auto center = new QWidget;
         auto mid = new QVBoxLayout(center);
-        split->addWidget(center);
+        split->setCentralWidget(center);
         auto bar = new QHBoxLayout;
         mid->addLayout(bar);
         bar->addWidget(heading("COMPOSITION"));
@@ -3295,31 +3505,83 @@ class Editor : public QMainWindow {
         auto scroll = new QScrollArea;
         scroll->setMinimumWidth(270);
         left->setMinimumWidth(qMax(240, nav->minimumSize().width()));
-        split->setChildrenCollapsible(false);
+
         scroll->setWidgetResizable(true);
         auto inspector = new QWidget;
         scroll->setWidget(inspector);
-        split->addWidget(scroll);
-        split->setSizes({260, 740, 295});
-        split->setHandleWidth(4);
-        split->setStretchFactor(1, 1);
+        auto inspectorPanel = dock(scroll, "Inspector", Qt::RightDockWidgetArea);
+        view->addAction("Save workspace", this, [split] {
+            QSettings("Omega", "Studio").setValue("workspace4", split->saveState());
+        });
+        view->addAction("Restore workspace", this, [split] {
+            split->restoreState(QSettings("Omega", "Studio").value("workspace4").toByteArray());
+        });
+        view->addAction(
+            "Full screen preview", this,
+            [this] {
+                if (row() < 0)
+                    return;
+                QDialog window(this, Qt::Window | Qt::FramelessWindowHint);
+                window.setStyleSheet("background:black");
+                auto preview = new QLabel(&window);
+                preview->setAlignment(Qt::AlignCenter);
+                auto space = new QShortcut(QKeySequence("Space"), &window);
+                connect(space, &QShortcut::activated, &window, [this] { play->click(); });
+                auto exit = new QShortcut(QKeySequence("F11"), &window);
+                connect(exit, &QShortcut::activated, &window, &QDialog::reject);
+                QTimer timer;
+                connect(&timer, &QTimer::timeout, &window, [&] {
+                    preview->resize(window.size());
+                    auto img = canvas->image;
+                    if (img.isNull())
+                        return;
+                    if (!canvas->captions.empty()) {
+                        QPainter p(&img);
+                        paintCaptions(p, img.size(), canvas->captions, canvas->captionRate,
+                                      canvas->captionFrame);
+                    }
+                    preview->setPixmap(QPixmap::fromImage(
+                        img.scaled(window.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
+                });
+                timer.start(32);
+                window.showFullScreen();
+                window.exec();
+            },
+            QKeySequence("F11"));
         auto spaces = new QComboBox;
         spaces->setAccessibleName("Workspace");
         spaces->addItems({"Edit", "Arrange", "Preview"});
         spaces->setToolTip("Workspace • F6 Edit, F7 Arrange, F8 Preview");
         bar->insertWidget(1, spaces);
-        connect(spaces, &QComboBox::currentIndexChanged, this, [left, scroll, split](int mode) {
-            left->setVisible(mode != 2);
-            scroll->setVisible(mode == 0);
-            if (mode == 0)
-                split->setSizes({260, 740, 295});
-            if (mode == 1)
-                split->setSizes({350, 940, 0});
+        connect(spaces, &QComboBox::currentIndexChanged, this, [scenesPanel, inspectorPanel](int mode) {
+            scenesPanel->setVisible(mode != 2);
+            inspectorPanel->setVisible(mode == 0);
         });
         for (int i = 0; i < 3; ++i)
             view->addAction(
                 spaces->itemText(i) + " workspace", this, [spaces, i] { spaces->setCurrentIndex(i); },
                 QKeySequence(QString("F%1").arg(6 + i)));
+        view->addAction("Video lane size…", this, [this] {
+            bool ok = false;
+            int h = QInputDialog::getInt(this, "Video lane size", "Height of each video track",
+                                         ribbon->laneHeight, 20, 80, 4, &ok);
+            if (ok) {
+                ribbon->laneHeight = h;
+                ribbon->setFixedHeight(ribbon->videoTop + int(project.clips.size()) * h + 20);
+                fitTracks();
+                ribbon->update();
+            }
+        });
+        view->addAction("Track height…", this, [this] {
+            bool ok = false;
+            int h = QInputDialog::getInt(this, "Track height",
+                                         "Timeline viewport in pixels (0 fits content)", trackHeight, 0,
+                                         500, 10, &ok);
+            if (ok) {
+                trackHeight = h;
+                fitTracks();
+            }
+        });
         auto form = new QFormLayout(inspector);
         form->addRow(heading("JOURNEY"));
         auto combo = [&](QString label, QComboBox *box, QStringList items, auto fn) {
@@ -3836,6 +4098,58 @@ class Editor : public QMainWindow {
                            QString::fromUtf8(worker.readAllStandardError()).left(200) +
                            (batchFolder.isEmpty() ? QString() : "  ·  " + batchFolder));
             batchFolder.clear();
+            if (!renderQueue.isEmpty()) {
+                while (!renderQueue.empty() && worker.state() == QProcess::NotRunning) {
+                    auto next = renderQueue.takeFirst();
+                    guard([&] { startExport(next.args, &next.state); });
+                }
+            }
+        });
+        QList<QAction *> bindings;
+        for (auto menu : {tools, view})
+            for (auto action : menu->actions())
+                if (!action->shortcut().isEmpty()) {
+                    action->setShortcut(
+                        QKeySequence(QSettings("Omega", "Studio")
+                                         .value("keys/" + action->text(), action->shortcut().toString())
+                                         .toString()));
+                    bindings << action;
+                }
+        view->addAction("Customize shortcuts…", this, [this, bindings] {
+            QDialog dialog(this);
+            dialog.setWindowTitle("Customize shortcuts");
+            auto form = new QFormLayout(&dialog);
+            auto list = new QComboBox;
+            auto keys = new QKeySequenceEdit;
+            for (auto action : bindings)
+                list->addItem(action->text());
+            form->addRow("Command", list);
+            form->addRow("Shortcut", keys);
+            keys->setKeySequence(bindings.first()->shortcut());
+            connect(list, &QComboBox::currentIndexChanged, &dialog,
+                    [&](int i) { keys->setKeySequence(bindings[i]->shortcut()); });
+            auto save = new QPushButton("Save");
+            form->addRow(save);
+            connect(save, &QPushButton::clicked, &dialog, [&] {
+                auto selected = bindings[list->currentIndex()];
+                auto key = keys->keySequence();
+                if (key.isEmpty())
+                    return;
+                for (auto action : findChildren<QAction *>())
+                    if (action != selected && action->shortcut() == key) {
+                        QMessageBox::warning(&dialog, "Shortcut", "Already in use.");
+                        return;
+                    }
+                for (auto shortcut : findChildren<QShortcut *>())
+                    if (shortcut->key() == key) {
+                        QMessageBox::warning(&dialog, "Shortcut", "Reserved by toolbar.");
+                        return;
+                    }
+                selected->setShortcut(key);
+                QSettings("Omega", "Studio").setValue("keys/" + selected->text(), key.toString());
+                dialog.accept();
+            });
+            dialog.exec();
         });
         refresh();
         if (!file.isEmpty())
@@ -3919,6 +4233,9 @@ int main(int argc, char **argv) {
                               : editor.gallerySmoke(app.arguments().value(3));
             app.exit(result ? 0 : 1);
         });
+    if (app.arguments().value(2) == "--optics-test")
+        QTimer::singleShot(500, &editor,
+                           [&] { app.exit(editor.opticsSmoke(app.arguments().value(3)) ? 0 : 1); });
     if (app.arguments().value(2) == "--studio-test")
         QTimer::singleShot(500, &editor,
                            [&] { app.exit(editor.studioSmoke(app.arguments().value(3)) ? 0 : 1); });

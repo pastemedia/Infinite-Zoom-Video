@@ -291,6 +291,7 @@ Obj Project::json(QString root) const {
         }
         a.append(item);
     }
+    bool spatial = false;
     bool ramped = false;
     bool extended = false;
     for (auto i = routes.begin(); i != routes.end(); ++i) {
@@ -300,8 +301,17 @@ Obj Project::json(QString root) const {
             for (auto v : p.mask)
                 m.append(Arr{v.x(), v.y()});
             Arr keys;
-            for (auto &k : p.keys)
-                keys.append(Arr{k.at, k.dx, k.dy, k.stops, k.angle});
+            for (auto &k : p.keys) {
+                Arr key{k.at, k.dx, k.dy, k.stops, k.angle};
+                if (k.in != CameraKey{}.in || k.out != CameraKey{}.out) {
+                    spatial = true;
+                    for (double d : k.in)
+                        key.append(d);
+                    for (double d : k.out)
+                        key.append(d);
+                }
+                keys.append(key);
+            }
             Obj item{{"keys", keys},
                      {"scene", p.scene},
                      {"x", p.x},
@@ -329,6 +339,20 @@ Obj Project::json(QString root) const {
             if (p.ramp) {
                 item["ramp"] = p.ramp;
                 ramped = true;
+            }
+            if (p.rig != Rig{}) {
+                Arr lens;
+                for (double d : p.rig.v)
+                    lens.append(d);
+                item["rig"] = lens;
+                spatial = true;
+            }
+            if (!p.portals.isEmpty()) {
+                Arr choices;
+                for (auto &v : p.portals)
+                    choices.append(Arr{v.scene, v.x, v.y, v.r});
+                item["portals"] = choices;
+                spatial = true;
             }
             list.append(item);
         }
@@ -418,6 +442,8 @@ Obj Project::json(QString root) const {
     }
     if (ramped)
         result["schemaVersion"] = 19;
+    if (spatial)
+        result["schemaVersion"] = 20;
     if (shutter)
         result["shutter"] = shutter;
     Arr layers;
@@ -535,12 +561,21 @@ void Project::validate() const {
                       (p.mask.size() >= 3 && p.mask.size() <= 64 && p.mask.boundingRect().isValid() &&
                        p.mask.containsPoint({.5, .5}, Qt::OddEvenFill)),
                   "Invalid polygon");
+            for (double d : p.rig.v)
+                check(qAbs(d) <= 1, "Invalid lens control");
+            check(p.portals.size() <= 8, "At most eight side portals");
+            for (auto &v : p.portals)
+                check(scenes.contains(v.scene) && v.x >= 0 && v.y >= 0 && v.r >= .005 && v.r <= .95 &&
+                          v.x + v.r <= 1.0000001 && v.y + v.r <= 1.0000001,
+                      "Invalid side portal");
             double last = 0;
             check(p.keys.size() <= 128, "Too many camera keys");
             for (auto &k : p.keys) {
                 check(k.at > last && k.at < 1 && std::abs(k.dx) <= .5 && std::abs(k.dy) <= .5 &&
                           k.stops >= 0 && k.stops <= 4 && std::abs(k.angle) <= 180,
                       "Keys must have unique positions inside the move and valid values");
+                for (int j = 0; j < 4; j++)
+                    check(qAbs(k.in[j]) <= 1 && qAbs(k.out[j]) <= 1, "Invalid curve handle");
                 last = k.at;
             }
             for (int i = 0, n = p.mask.size(); i < n; i++) {
@@ -568,7 +603,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 19, "Unsupported project format");
+    check(schema >= 1 && schema <= 20, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -701,6 +736,21 @@ Project Project::parse(const Obj &o, QDir d) {
                 check(schema >= 19 && v["ramp"].isDouble(), "Invalid speed ramp");
                 t.ramp = v["ramp"].toDouble();
             }
+            if (v.contains("rig")) {
+                auto values = v["rig"].toArray();
+                check(schema >= 20 && values.size() == Rig::Count, "Invalid camera rig");
+                for (int j = 0; j < Rig::Count; j++)
+                    t.rig.v[j] = values[j].toDouble(2);
+            }
+            if (v.contains("portals")) {
+                check(schema >= 20 && v["portals"].isArray(), "Invalid portal list");
+                for (auto val : v["portals"].toArray()) {
+                    auto a = val.toArray();
+                    check(a.size() == 4, "Invalid side portal");
+                    t.portals.append(
+                        {a[0].toString(), a[1].toDouble(-1), a[2].toDouble(-1), a[3].toDouble(-1)});
+                }
+            }
             t.weight = v["weight"].toDouble();
             t.hold = v["hold"].toDouble();
             t.rotation = v["rotation"].toDouble();
@@ -734,11 +784,16 @@ Project Project::parse(const Obj &o, QDir d) {
                 check(v["keys"].isArray(), "Missing key array");
             for (auto entry : v["keys"].toArray()) {
                 auto a = entry.toArray();
-                check(a.size() == 5, "Camera key requires five values");
+                check(a.size() == 5 || (schema >= 20 && a.size() == 13), "Invalid key data");
                 for (auto value : a)
                     check(value.isDouble(), "Invalid key value");
                 t.keys.append({a[0].toDouble(), a[1].toDouble(), a[2].toDouble(), a[3].toDouble(),
                                a[4].toDouble()});
+                if (a.size() == 13)
+                    for (int j = 0; j < 4; j++) {
+                        t.keys.last().in[j] = a[5 + j].toDouble();
+                        t.keys.last().out[j] = a[9 + j].toDouble();
+                    }
             }
             list << t;
         }
@@ -772,6 +827,7 @@ Obj makeTemplate(const Project &p) {
     for (auto value : json["routes"].toObject()[p.active].toArray()) {
         auto move = value.toObject();
         move.remove("scene");
+        move.remove("portals");
         move.remove("seamStops");
         moves.append(move);
     }
@@ -802,7 +858,13 @@ Project applyTemplate(const Project &source, const Obj &spec) {
     for (int i = 0; i < steps.size(); i++) {
         auto move = moves.at(i).toObject();
         if (move.contains("ramp"))
-            json["schemaVersion"] = 19;
+            json["schemaVersion"] = qMax(19, json["schemaVersion"].toInt());
+        if (move.contains("rig"))
+            json["schemaVersion"] = 20;
+        for (auto val : move["keys"].toArray())
+            if (val.toArray().size() == 13)
+                json["schemaVersion"] = 20;
+        move.remove("portals");
         move["scene"] = steps[i].scene;
         move.remove("seamStops");
         entries.append(move);

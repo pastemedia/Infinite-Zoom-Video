@@ -27,6 +27,8 @@ struct Scene {
 };
 struct CameraKey {
     double at = 0, dx = 0, dy = 0, stops = 0, angle = 0;
+    // Incoming/outgoing control point offsets for pan, zoom and roll.
+    std::array<double, 4> in{}, out{};
 };
 struct Caption {
     int first = 0, last = 1;
@@ -409,6 +411,30 @@ struct VideoInfo {
 VideoInfo probeVideo(const QString &path);
 QMap<int, QPolygonF> trackPolygon(const VideoLayer &clip, int fps,
                                   const std::function<bool(int)> &progress);
+struct Portal {
+    QString scene;
+    double x = .05, y = .05, r = .22;
+};
+struct Rig {
+    enum {
+        Truck,
+        Crane,
+        Dolly,
+        Yaw,
+        Pitch,
+        Orbit,
+        Shake,
+        Aperture,
+        FocusStart,
+        FocusEnd,
+        TargetX,
+        TargetY,
+        Track,
+        Count
+    };
+    std::array<double, Count> v{};
+    bool operator==(const Rig &) const = default;
+};
 struct Step {
     QString scene;
     double x = .33, y = .33, r = .34, weight = 0, hold = 0, rotation = 0, feather = 0;
@@ -418,6 +444,8 @@ struct Step {
     std::array<double, 3> seam{}; // Per-channel exposure stops, local to this portal.
     QList<CameraKey> keys;
     double ramp = 0;
+    Rig rig;
+    QList<Portal> portals;
 };
 struct EndlessCamera {
     int cycles = 1;
@@ -480,6 +508,9 @@ EdgeReport edgeReport(const QImage &, const QImage &, const Step &);
 std::array<double, 3> seamCorrection(const QImage &, const QImage &, const Step &);
 QTransform placement(const Step &, QSize);
 QTransform camera(const Step &, QSize, double);
+QTransform lens(const Step &, QSize, double, double plane = 0);
+CameraKey poseKey(const Step &, double);
+inline constexpr int maxVisibleLevels = 256;
 QString digest(QString);
 void writeFile(QString, QByteArray);
 QByteArray readFile(QString, qint64 limit = 16777216);

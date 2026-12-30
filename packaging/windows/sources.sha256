@@ -32,3 +32,5 @@ d3595d9ea9f2f8dc40c497c7386a4a666479833d9b46cc3a4ea8b70cf524e0e5  mingw-w64-ucrt
 089bc60fb59d6aecc5d994ff530fd0dcb3ee39aa55867849a2bbc4e555f9c304  ffmpeg.tar.xz
 bb114bcf26225f50f874497ebfd6b8224fff2a20bda3f8ee45cd07ce5f02657b  mingw-w64-ucrt-x86_64-opus-1.6.1-2-any.pkg.tar.zst
 e73f2c6dc5afdb69d98da8ca89d494f606e5f5b01768071132dab8f02950cfae  mingw-w64-ucrt-x86_64-openh264-2.7.0-1-any.pkg.tar.zst
+d23c1df34ca8c63c73bbda89c97f14ab8302dabd66fed122ba14a99161e88efc  mingw-w64-ucrt-x86_64-amf-headers-1.4.36.0-1-any.pkg.tar.zst
+5702f55759d0072dbab648f86159c17fdbfd1d5f73cf7f9316fc642f61b47b07  mingw-w64-ucrt-x86_64-libvpl-2.15.0-1-any.pkg.tar.zst

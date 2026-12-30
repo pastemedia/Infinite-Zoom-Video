@@ -1,6 +1,7 @@
 #pragma once
 #include "controls.h"
 #include "core/automation.h"
+#include "optics.h"
 #include <QMouseEvent>
 #include <QSlider>
 #include <QTimer>
@@ -75,15 +76,8 @@ class PathCanvas : public QWidget {
             p.setPen(QColor("#34435b"));
             p.drawLine(QPointF(x(0), y(i)), QPointF(x(1), y(i)));
             QPolygonF curve;
-            CameraKey a;
-            for (auto b : step.keys + QList<CameraKey>{CameraKey{1}}) {
-                for (int j = 0; j <= 24; j++) {
-                    double f = j / 24., t = f * f * (3 - 2 * f);
-                    curve << QPointF(x(a.at + (b.at - a.at) * f),
-                                     y(i) - 9 * (value(a, i) * (1 - t) + value(b, i) * t));
-                }
-                a = b;
-            }
+            for (int n = 0; n <= 200; n++)
+                curve << QPointF(x(n / 200.), y(i) - 9 * value(poseKey(step, n / 200.), i));
             p.setPen(QPen(QColor("#638ec8"), 1.5));
             p.drawPolyline(curve);
         }
@@ -210,6 +204,13 @@ inline bool cinematic(QWidget *parent, Project &p, int index, int &frame, QStrin
     auto speed = new QLabel;
     side->addWidget(speed);
     side->addWidget(ramp);
+    auto advanced = new QPushButton("3D lens, curves & presets…");
+    advanced->setObjectName("accent");
+    side->addWidget(advanced);
+    QObject::connect(advanced, &QPushButton::clicked, &dialog, [&] {
+        if (optics(&dialog, p, index, image))
+            canvas->refresh();
+    });
     side->addStretch();
     auto strip = new QHBoxLayout;
     layout->addLayout(strip);

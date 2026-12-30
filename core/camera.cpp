@@ -176,11 +176,7 @@ QTransform placement(const Step &s, QSize sz) {
         return warp(s.quad, sz);
     return QTransform().translate(s.x * sz.width(), s.y * sz.height()).scale(s.r, s.r);
 }
-QTransform camera(const Step &s, QSize sz, double u) {
-    double e = u * u * (3 - 2 * u), scale = std::pow(s.r, -u);
-    QPointF c(sz.width() * .5, sz.height() * .5), v = c + (placement(s, sz).map(c) - c) * e;
-    double mid = std::pow(std::sin(3.141592653589793 * u), 2);
-    // Keys are offsets in local coordinates. Neutral endpoints retain exact rebase and velocity.
+CameraKey poseKey(const Step &s, double u) {
     CameraKey left, right{1};
     for (auto &key : s.keys) {
         if (key.at > u) {
@@ -190,8 +186,59 @@ QTransform camera(const Step &s, QSize sz, double u) {
         left = key;
     }
     double t = (u - left.at) / (right.at - left.at);
-    t = t * t * (3 - 2 * t);
-    auto mix = [&](double a, double b) { return a + (b - a) * t; };
+
+    auto channel = [&](int j, double a, double b, double range) {
+        double w = 1 - t;
+        return w * w * w * a + 3 * w * w * t * (a + range * left.out[j]) +
+               3 * w * t * t * (b + range * right.in[j]) + t * t * t * b;
+    };
+    return {u, qBound(-.5, channel(0, left.dx, right.dx, .5), .5),
+            qBound(-.5, channel(1, left.dy, right.dy, .5), .5),
+            qBound(0., channel(2, left.stops, right.stops, 2), 4.),
+            qBound(-180., channel(3, left.angle, right.angle, 180), 180.)};
+}
+// Pinhole projection of parallel artwork planes. Camera travel is expressed
+// in units of the focal distance. At each handoff the rig returns to identity.
+QTransform lens(const Step &s, QSize size, double u, double plane) {
+    if (s.rig == Rig{} || u <= 0 || u >= 1)
+        return {};
+    auto &v = s.rig.v;
+    double w = size.width(), h = size.height(), f = qMax(w, h) * 1.25;
+    double a = std::pow(std::sin(3.141592653589793 * u), 2), orbit = .42 * v[Rig::Orbit] * a;
+    double x = a * .18 * v[Rig::Truck] + std::sin(orbit), y = a * .18 * v[Rig::Crane];
+    double z = a * .28 * v[Rig::Dolly] + 1 - std::cos(orbit);
+    double yaw = a * .24 * v[Rig::Yaw] - orbit, pitch = a * .24 * v[Rig::Pitch];
+    double lock = a * v[Rig::Track];
+    auto target = camera(s, size, u)
+                      .map(QPointF((.5 + .5 * v[Rig::TargetX]) * w, (.5 + .5 * v[Rig::TargetY]) * h));
+    double tx = (target.x() - w * .5) / f - x, ty = (target.y() - h * .5) / f - y, tz = 1 - z;
+    yaw += lock * (std::atan2(tx, tz) - yaw);
+    pitch += lock * (std::atan2(ty, std::hypot(tx, tz)) - pitch);
+    double jitter = a * .009 * v[Rig::Shake];
+    yaw += jitter * (std::sin(51 * u) + .45 * std::sin(103 * u));
+    pitch += jitter * (std::sin(39 * u) + .3 * std::cos(79 * u));
+    double depth = 1 - .12 * qBound(-2., plane, 2.);
+    QPolygonF src, dst;
+    for (auto pt : unit) {
+        src << QPointF(pt.x() * w, pt.y() * h);
+        double X = (pt.x() - .5) * w * depth / f - x, Y = (pt.y() - .5) * h * depth / f - y,
+               Z = depth - z;
+        double rx = std::cos(yaw) * X - std::sin(yaw) * Z, rz = std::sin(yaw) * X + std::cos(yaw) * Z;
+        double ry = std::cos(pitch) * Y - std::sin(pitch) * rz;
+        double distance = qMax(.08, std::sin(pitch) * Y + std::cos(pitch) * rz);
+        dst << QPointF(w * .5 + f * rx / distance, h * .5 + f * ry / distance);
+    }
+    QTransform result;
+    if (!QTransform::quadToQuad(src, dst, result))
+        return {};
+    return result;
+}
+QTransform camera(const Step &s, QSize sz, double u) {
+    double e = u * u * (3 - 2 * u), scale = std::pow(s.r, -u);
+    QPointF c(sz.width() * .5, sz.height() * .5), v = c + (placement(s, sz).map(c) - c) * e;
+    double mid = std::pow(std::sin(3.141592653589793 * u), 2);
+    // Keys are offsets in local coordinates. Neutral endpoints retain exact rebase and velocity.
+    auto key = poseKey(s, u);
     if (!s.quad.isEmpty()) {
         // The camera is the inverse of a moving crop. At the handoff it
         // cancels the child's complete projective placement.
@@ -203,24 +250,24 @@ QTransform camera(const Step &s, QSize sz, double u) {
         bool ok = false;
         auto camera = warp(view, sz).inverted(&ok);
         check(ok, "Singular projective camera");
-        auto offset = QPointF((mix(left.dx, right.dx) + s.panX * mid) * sz.width(),
-                              (mix(left.dy, right.dy) + s.panY * mid) * sz.height());
-        auto zoom = std::exp2(mix(left.stops, right.stops));
+        auto offset =
+            QPointF((key.dx + s.panX * mid) * sz.width(), (key.dy + s.panY * mid) * sz.height());
+        auto zoom = std::exp2(key.stops);
         return camera * QTransform()
                             .translate(c.x(), c.y())
-                            .rotate(s.rotation * mid + mix(left.angle, right.angle))
+                            .rotate(s.rotation * mid + key.angle)
                             .scale(zoom, zoom)
                             .translate(-c.x() - offset.x(), -c.y() - offset.y());
     }
-    v += QPointF(mix(left.dx, right.dx) * sz.width(), mix(left.dy, right.dy) * sz.height());
-    scale *= std::exp2(mix(left.stops, right.stops));
+    v += QPointF(key.dx * sz.width(), key.dy * sz.height());
+    scale *= std::exp2(key.stops);
     v += QPointF(s.panX * sz.width(), s.panY * sz.height()) * mid;
     // Keep an unrotated viewport inside the parent even for edge portals.
     v.setX(qBound(c.x() / scale, v.x(), sz.width() - c.x() / scale));
     v.setY(qBound(c.y() / scale, v.y(), sz.height() - c.y() / scale));
     return QTransform()
         .translate(c.x(), c.y())
-        .rotate(s.rotation * mid + mix(left.angle, right.angle))
+        .rotate(s.rotation * mid + key.angle)
         .scale(scale, scale)
         .translate(-v.x(), -v.y());
 }

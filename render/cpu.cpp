@@ -734,14 +734,17 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
     QImage out(size, QImage::Format_RGB32);
     out.fill(0xff10141a);
     const double phase = r.phase(frame);
-    QTransform matrix = camera(steps[start], size, u) * r.endless.motion(size, phase);
+    auto base = camera(steps[start], size, u);
+    auto end = r.endless.motion(size, phase);
+    auto &rig = steps[start].rig.v;
+    QTransform matrix = base * lens(steps[start], size, u) * end;
     QRectF canvas(QPointF(), QSizeF(size.width(), size.height()));
     QPainterPath clip;
     clip.addRect(canvas);
     QImage background;
     QTransform boundary;
     QPainterPath apertureClip;
-    for (int depth = 0; depth < 16; depth++) {
+    for (int depth = 0; depth < maxVisibleLevels; depth++) {
         int i = (start + depth) % steps.size();
         const Step &s = steps[i];
         auto &scene = pr.scenes.constFind(s.scene).value();
@@ -765,6 +768,11 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                 auto model = matrix;
                 if (k >= 0 && r.endless.parallax && r.endless.depth[k] != 0)
                     model = r.endless.motion(size, phase, r.endless.depth[k]) * matrix;
+                if (!depth && k >= 0 && steps[start].rig != Rig{}) {
+                    double plane = steps[start].rig.v[Rig::Track] ? 0 : (r.endless.depth[k]);
+                    model = r.endless.motion(size, phase, r.endless.depth[k]) * base *
+                            lens(steps[start], size, u, plane) * end;
+                }
                 p.setTransform(model);
                 drawAsset(p, k < 0 ? scene.file : scene.overlays[k], scene.fit);
             };
@@ -779,6 +787,18 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                 draw(painter);
             }
             check(!layer.isNull() && layer.size() == region.size(), "Scene rasterization failed");
+            if (!depth && rig[Rig::Aperture] > 0) {
+                double focus = rig[Rig::FocusStart] * (1 - u) + rig[Rig::FocusEnd] * u;
+                double plane = k < 0 ? 0 : r.endless.depth[k] * .5;
+                double radius = std::abs(plane - focus) * rig[Rig::Aperture] * size.width() / 95 *
+                                std::pow(std::sin(3.141592653589793 * u), 2);
+                if (radius > 1.1)
+                    layer = layer
+                                .scaled(qMax(1, int(layer.width() / radius)),
+                                        qMax(1, int(layer.height() / radius)), Qt::IgnoreAspectRatio,
+                                        Qt::SmoothTransformation)
+                                .scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            }
             for (int y = region.top(); y <= region.bottom(); ++y) {
                 auto src = reinterpret_cast<const QRgb *>(layer.constScanLine(y - region.top()));
                 auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
@@ -795,6 +815,24 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                     }
                 }
             }
+        }
+        for (const auto &side : s.portals) {
+            Step port;
+            port.x = side.x;
+            port.y = side.y;
+            port.r = side.r;
+            auto transform = placement(port, size) * matrix;
+            if (!transform.mapRect(canvas).intersects(region))
+                continue;
+            auto &other = pr.scenes.constFind(side.scene).value();
+            QPainter painter(&out);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.setClipPath(clip);
+            painter.setTransform(transform);
+            painter.setClipRect(canvas, Qt::IntersectClip);
+            drawAsset(painter, other.file, other.fit);
+            for (auto &file : other.overlays)
+                drawAsset(painter, file, other.fit);
         }
         std::array<double, 3> stops{};
         if (depth > 0) {

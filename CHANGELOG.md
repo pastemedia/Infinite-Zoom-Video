@@ -1,3 +1,10 @@
+# 4.0.0 • Perspective camera and portal branches
+
+- Animate a camera over layered artwork, compare before and after, fine-tune Bézier tangents and preview twelve motion choices.
+- Choose additional portal destinations, connect route nodes, paint depth corrections and suggest a portal from local depth.
+- Dock panels, adjust lane sizes, edit shortcuts, preview full screen and queue renders.
+- Cache GPU render targets and add Intel Quick Sync and AMD AMF to the offline FFmpeg build.
+
 # 3.0.0 • Camera studio
 
 - Edit local camera paths and synced animation lanes. Audition animated presets and adjust speed ramps.

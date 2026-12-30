@@ -146,6 +146,9 @@ int cli(QStringList args) {
                     command << "--control" << control;
                 if (args.contains("--gpu"))
                     command << "--gpu";
+                for (auto flag : {"--cpu-encode", "--nvenc", "--qsv", "--amf"})
+                    if (args.contains(flag))
+                        command << flag;
                 int code = cli(command);
                 status = 6;
                 job["status"] = code == 0 ? "complete" : code == 5 ? "cancelled" : "failed";
@@ -193,8 +196,10 @@ int cli(QStringList args) {
         if (cmd == "journey" || cmd == "expand" || cmd == "depth") {
             status = 2;
             auto output = arg("out");
-            check(output.endsWith(".ozmp", Qt::CaseInsensitive) && !QFileInfo::exists(output),
-                  "Choose a new .ozmp package");
+            bool mapOnly = cmd == "depth" && args.contains("--map-only");
+            check(output.endsWith(mapOnly ? ".png" : ".ozmp", Qt::CaseInsensitive) &&
+                      !QFileInfo::exists(output),
+                  "Choose a new output");
             Renderer renderer;
             std::atomic_bool cancel = false;
             QTemporaryDir temp;
@@ -219,7 +224,22 @@ int cli(QStringList args) {
                 if (cmd == "depth") {
                     double threshold = arg("threshold", "50").toDouble();
                     check(threshold >= 10 && threshold <= 90, "Depth threshold must be 10 to 90");
-                    depthRoute(p, index, image(index), temp.path(), qRound(2.55 * threshold));
+                    auto source = image(index);
+                    if (mapOnly) {
+                        QSaveFile target(output);
+                        check(target.open(QIODevice::WriteOnly) &&
+                                  relativeDepth(source).save(&target, "PNG") && target.commit(),
+                              "Cannot save depth map");
+                        return 0;
+                    }
+                    QImage map;
+                    if (args.contains("--depth-map")) {
+                        QImageReader reader(arg("depth-map"), "PNG");
+                        check(reader.size() == source.size() && reader.read(&map),
+                              "Invalid depth map dimensions");
+                        map = map.convertToFormat(QImage::Format_Grayscale8);
+                    }
+                    depthRoute(p, index, source, temp.path(), qRound(2.55 * threshold), map);
                 } else {
                     auto outer = expandArtwork(image(index), cancel, args.contains("--neural"));
                     insertExpansion(p, index, outer, temp.filePath("expansion.png"));
@@ -270,7 +290,7 @@ int cli(QStringList args) {
                 if (std::abs(t.rotation) > 0)
                     warnings.append("Rotation may expose a canvas edge");
                 if (t.r > .7)
-                    warnings.append("Check nested detail at the 16-level preview limit");
+                    warnings.append("Slow zoom may require additional nested detail");
             }
             info({{"valid", true}, {"frames", p.count()}, {"warnings", warnings}});
             return 0;
@@ -508,21 +528,30 @@ int cli(QStringList args) {
         }
         encode << tmp;
         bool encoded = false;
-        if (mp4 && !args.contains("--cpu-encode") &&
-            (preset == "2160p-mp4" || args.contains("--nvenc"))) {
-            QStringList hw = encode.mid(0, hardware);
-            hw << "-c:v" << "h264_nvenc" << "-preset" << "p5" << "-b:v"
-               << (preset == "2160p-mp4" ? "38M" : "12M") << "-g" << QString::number(p.fps * 2)
-               << "-movflags" << "+faststart" << "-f" << "mp4" << tmp;
-            try {
-                run("ffmpeg", hw);
-                encoded = true;
-                videoEncoder = "h264_nvenc";
-            } catch (const std::exception &) {
-                cancelled();
-                info({{"stage", "encoder-fallback"}});
+        QStringList engines;
+        for (auto name : {"nvenc", "qsv", "amf"})
+            if (args.contains("--" + QString(name)))
+                engines << name;
+        if (engines.isEmpty() && preset == "2160p-mp4")
+            engines = {"nvenc", "qsv", "amf"};
+        if (mp4 && !args.contains("--cpu-encode"))
+            for (auto engine : engines) {
+                QStringList hw = encode.mid(0, hardware);
+                hw << "-c:v" << ("h264_" + engine);
+                if (engine == "nvenc")
+                    hw << "-preset" << "p5";
+                hw << "-b:v" << (preset == "2160p-mp4" ? "38M" : "12M") << "-g"
+                   << QString::number(p.fps * 2) << "-movflags" << "+faststart" << "-f" << "mp4" << tmp;
+                try {
+                    run("ffmpeg", hw);
+                    encoded = true;
+                    videoEncoder = "h264_" + engine;
+                    break;
+                } catch (const std::exception &) {
+                    cancelled();
+                    info({{"stage", "encoder-fallback"}, {"failed", engine}});
+                }
             }
-        }
         if (!encoded)
             run("ffmpeg", encode);
         if (!p.backing.file.isEmpty())

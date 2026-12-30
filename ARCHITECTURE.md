@@ -42,7 +42,7 @@ Edge diagnostics share the color estimator's border sampling. They measure mean 
 
 ## Playback and display
 
-The editor owns a 96 MiB least-recently-used cache of completed timeline images. Its keys use project revision, frame and resolution. The worker records file size and timestamp for artwork and overlays along up to 16 nested levels and verifies them after rendering. Cache hits check those revisions again. Portal-edit views bypass the timeline cache. Changing a project or quality setting clears the entries and invalidates in-flight work.
+The editor owns a 96 MiB least-recently-used cache of completed timeline images. Its keys use project revision, frame and resolution. The worker records file size and timestamp for artwork, overlays and portal destinations along up to 256 nested levels and verifies them after rendering. Cache hits check those revisions again. Portal-edit views bypass the timeline cache. Changing a project or quality setting clears the entries and invalidates in-flight work.
 
 The UI keeps one render request outstanding. When playback has no pending demand the worker may fill the next two timeline slots, wrapping only on repeating routes. Speculative images wait for the timeline clock. Adaptive resolution uses the project frame interval. Each renderer retains up to 16 parsed SVG renderers in its own thread. A separate 128 MiB raster cache remains per renderer.
 
@@ -178,3 +178,11 @@ A nonzero step `ramp` writes schema 19. Earlier projects default to zero. The al
 The optimizer samples the first and last two proxy frames. Its score is mean boundary change plus absolute deviation from the mean of the two adjacent changes. It compares the current settings against three transitions and three duration weights for the final portal. The score estimates visual continuity. It ignores audio.
 
 The depth worker normalizes RGB, runs a hash-checked Depth Anything V2 Small graph in local ONNX Runtime and rescales inverse depth using the 2nd and 98th percentiles. The cutout is feathered around the threshold. A flood fill from visible pixels approximates hidden background. A separate scene and route are packaged with the sources. The optional neural expansion mode fits four directional predictors to the source, each with four input gradients, eight tanh units and a luminance residual. Patch synthesis supplies the texture.
+
+## Schema 20
+
+A step may contain rig, an array of 13 finite normalized controls in Rig enum order. The camera projects each plane with the pinhole model and uses a sine-squared envelope to restore exact identity at every handoff. Focus blur is an approximation by resolution reduction. Angular jitter is a deterministic function of local travel. The OpenGL worker reuses texture-backed framebuffer objects under a nominal 96 MiB budget.
+
+A five-value key optionally appends four incoming and four outgoing cubic control offsets, in pan X, pan Y, zoom and angle order. The normalized handle units scale to half the source extent, two stops and 180 degrees. Time control points are at thirds. Missing handles produce the previous smoothstep curve.
+
+Each portals entry stores a scene ID, left, top and relative width. Side views are leaves. Templates exclude these project-specific links. A route can extend a selected destination by branching. Depth-aware source framing and segmentation share the bundled depth model. The inpainting step reflects valid samples across the nearest mask boundary and falls back to edge extension.

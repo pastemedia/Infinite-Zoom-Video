@@ -505,6 +505,33 @@ int main(int argc, char **argv) {
         auto p = Project::read("examples/Journey.ozm");
         check(p.count() == 900, "frame count");
         auto endless = Project::read("examples/Endless.ozm");
+        {
+            auto spatial = endless;
+            auto &s = spatial.steps()[0];
+            s.rig.v[Rig::Orbit] = .5;
+            s.rig.v[Rig::Dolly] = .2;
+            s.rig.v[Rig::Aperture] = .5;
+            s.portals.append({spatial.steps()[1].scene, .05, .15, .2});
+            s.keys = {{.5, 0, 0, .2, 0}};
+            s.keys.first().in[0] = .4;
+            check(qAbs(poseKey(s, .25).dx - .075) < 1e-8, "Bezier incoming tangent");
+            for (double t : {0., 1.})
+                check(lens(s, {640, 360}, t).isIdentity(), "Lens rebase");
+            check(lens(s, {640, 360}, .5) != lens(s, {640, 360}, .5, 1), "Depth projection");
+            auto json = spatial.json();
+            check(json["schemaVersion"] == 20, "Spatial schema");
+            auto parsed = Project::parse(json, QDir::current());
+            check(parsed.json() == json, "Camera round trip");
+            auto applied = applyTemplate(endless, makeTemplate(spatial));
+            check(applied.steps()[0].rig == s.rig && applied.steps()[0].portals.isEmpty(),
+                  "Portable camera");
+            json["schemaVersion"] = 19;
+            fails([&] { Project::parse(json, QDir::current()); });
+            parsed.steps().first().portals.first().r = 1;
+            fails([&] { parsed.validate(); });
+            s.keys[0].out[0] = 10;
+            fails([&] { spatial.validate(); });
+        }
         for (double amount : {-1., .65, 1.}) {
             auto draft = endless;
             draft.steps()[0].ramp = amount;

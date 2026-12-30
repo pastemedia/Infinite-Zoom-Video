@@ -27,7 +27,7 @@ with tempfile.TemporaryDirectory() as td:
     assert 'Photo depth' in run('depth', 'photo.ozmp')
     run('expand', 'outer.ozmp', '--neural')
     result = run('render', 'movie.mp4', '--preset', '2160p-mp4')
-    assert 'encoder-fallback' in result or 'h264_nvenc' in result
+    assert 'encoder-fallback' in result or any(name in result for name in ("h264_nvenc", "h264_qsv", "h264_amf"))
     probe = shutil.which('ffprobe', path=str(exe.parent)) or 'ffprobe'
     video = json.loads(subprocess.check_output([probe, '-v', 'error', '-show_streams',
                                                '-of', 'json', root/'movie.mp4']))['streams'][0]

@@ -91,8 +91,10 @@ inline QImage relativeDepth(const QImage &source) {
 }
 
 // Fill the exposed background with the closest visible colors at reduced resolution.
-inline void depthRoute(Project &p, int index, const QImage &input, const QString &folder, int cutoff) {
-    auto map = relativeDepth(input);
+inline void depthRoute(Project &p, int index, const QImage &input, const QString &folder, int cutoff,
+                       QImage map = {}) {
+    if (map.isNull())
+        map = relativeDepth(input);
     auto fg = input.convertToFormat(QImage::Format_ARGB32);
     auto bg = fg.convertToFormat(QImage::Format_RGB32);
     auto mini = bg.scaled(512, 512, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -107,6 +109,11 @@ inline void depthRoute(Project &p, int index, const QImage &input, const QString
                 seen[y * w + x] = true;
             }
     check(!queue.isEmpty() && queue.size() < w * h, "Try a different depth threshold");
+    // Continue texture into holes using reflected samples from the known
+    // side of each nearest boundary. Never copy a masked subject back in.
+    QVector<int> origin(w * h);
+    for (int i : queue)
+        origin[i] = i;
     for (int k = 0; k < queue.size(); k++) {
         int i = queue[k];
         for (int j : {i - 1, i + 1, i - w, i + w}) {
@@ -114,7 +121,15 @@ inline void depthRoute(Project &p, int index, const QImage &input, const QString
                 continue;
             seen[j] = true;
             queue << j;
-            mini.setPixel(j % w, j / w, mini.pixel(i % w, i / w));
+            int seed = origin[j] = origin[i];
+            int sx = seed % w, sy = seed / w;
+            int dx = sx - j % w, dy = sy - j / w;
+            int x = qBound(0, sx + dx, w - 1), y = qBound(0, sy + dy, h - 1);
+            if (small.constScanLine(y)[x] >= cutoff - 9) {
+                x = sx;
+                y = sy;
+            }
+            mini.setPixel(j % w, j / w, mini.pixel(x, y));
         }
     }
     auto fill = mini.scaled(bg.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);

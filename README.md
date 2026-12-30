@@ -4,11 +4,22 @@ Native C++20 / Qt 6 development build. Create an endless loop or a one-way camer
 
 ## Install on Windows x64
 
-**Windows users** Install 3.0.0 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 4.0.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-3.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-3.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-4.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-4.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-3.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-4.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+
+## Camera and workspace in 4.0
+
+- Open **Endless**, select the first scene and press **Ctrl+Shift+L**. Under **Motion library**, pick Arc rise, then drag the comparison slider. The left side shows the old settings. Scrub through the move with the bottom slider. Each move returns to its portal at the handoff.
+- Truck, crane and dolly position the camera in XYZ. Orbit and orientation use a perspective projection over parallel layers. Handheld adds reproducible angular shake. Auto frame estimates a target from image detail. Target X and Y refer to the source. Target tracking holds that artwork point during travel. This camera works on photographic planes and does not import 3D meshes.
+- Aperture approximates depth of field. Focus in and out move the sharp plane between the base and overlays. Use the existing Blur control for shutter angle. Check for exposed edges at extreme angles.
+- Create keys in **Ctrl+Shift+D**, then open **Bézier graph**. Select a channel. Drag a node to retime and change its value, or drag its gold handles vertically to adjust incoming and outgoing slopes. Key times stay linked across channels.
+- **Journey → Portal destinations** shows the primary aperture in cyan. Add up to eight secondary views. Follow on branch creates a route into a chosen view. Side views include the destination artwork and overlays. Only the primary path continues recursively. In **Route map**, select a node and choose **Connect from current** to splice its remaining journey onto the active prefix.
+- Try **Depth-guided portal** for framing based on near objects, with feathering and color matching where reliable. Review the preview before replacing a custom aperture. Use **Estimate photo depth** to paint corrections, inspect the grayscale depth map and save the foreground and reconstructed background in a layered package.
+- Drag the Scene browser and Inspector by their title bars. The View menu saves and restores layouts, controls timeline and video lane heights, and edits menu shortcuts. **F11** opens the full-screen preview. Press Space to play and Esc to exit.
+- **Queue render** snapshots the current project and encoder selection. Pending renders can be removed before they start. Leave the application open and source files available. The queue is held in memory.
 
 ## Camera studio
 
@@ -20,7 +31,7 @@ For a silent install use `msiexec /i OmegaZoom-3.0.0-Windows-x64.msi /qn`. Perso
 
 **Estimate photo depth** saves a new package with a layered route. Open it and compare parallax in Endless camera. Adjust the threshold on the original and retry if edges bleed. Hidden details are approximated. **Neural border expansion** learns color changes from the selected image and extends textures. It can repeat patterns and cannot reliably invent unseen objects.
 
-Select **2160p-mp4** for 4K. Encoding tries NVIDIA NVENC and retries with software on failure. The CLI accepts `--cpu-encode` or `--nvenc`. Frame rendering and video encoding are separate. Allow space for the intermediate PNG sequence.
+Select **2160p-mp4** for 4K. Automatic encoding tries NVIDIA NVENC, Intel Quick Sync and AMD AMF, then software. Choose an encoder in Journey or pass `--cpu-encode`, `--nvenc`, `--qsv` or `--amf` to render or batch. Frame rendering and video encoding are separate. Allow space for the intermediate PNG sequence.
 
 ## Find your way around the editor
 
@@ -263,5 +274,5 @@ A job stores a snapshot, hashes and a checksum per committed PNG. A checkpoint c
 
 - 32 million pixels per raster, extended to 256 million for normal-orientation JPEGs with regional decoding. WebP files and portable assets have a 128 MiB limit. SVG uses a constrained 2 MiB subset with shapes, groups, paths and gradients. Convert text to paths. Scripts, embedded images, stylesheets and external references are rejected.
 - Canvas presets are 1920×1080, 1080×1920 and 1080 square. MP4 profiles fit the long edge to 3840, 1920 or 1280. WebM profiles fit the long edge to 3840, 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. The 2160p-webm preset needs considerable disk space for intermediate PNGs.
-- A route has up to 4096 steps. Each frame draws up to 16 visible levels. An illustrated loop works best with nested portals well below full size. Large rotation can reveal the backdrop. Review the rendered transition visually.
+- A route has up to 4096 steps. Each frame rebases to the current scene and renders visible children until the projected width falls below a pixel, with a safety ceiling of 256 levels. An illustrated loop works best with nested portals well below full size. Large rotation can reveal the backdrop. Review the rendered transition visually.
 - This is a developer build. Installation, commercial redistribution, accessibility and low-memory targets still require qualification.

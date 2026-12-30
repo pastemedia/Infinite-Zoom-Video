@@ -223,8 +223,8 @@ JourneyDraft planJourney(Project p, const SceneReader &read, const std::atomic_b
         check(!cancel, "Cancelled");
         auto child = read((i + 1) % draft.steps.size());
         auto &s = draft.steps[i];
-        if (!s.quad.isEmpty() || !s.mask.isEmpty() || !s.keys.empty() ||
-            s.seam != std::array<double, 3>{}) {
+        if (s.rig != Rig{} || !s.portals.empty() || !s.quad.isEmpty() || !s.mask.isEmpty() ||
+            !s.keys.empty() || s.seam != std::array<double, 3>{}) {
             draft.kept++;
         } else {
             auto fit = matchPortal(parent, child, cancel);

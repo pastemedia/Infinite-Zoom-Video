@@ -32,7 +32,8 @@ inline int serveImages(bool gpu = false) {
     // rasterization target changes. Scene traversal and grading stay shared.
     QOpenGLContext context;
     QOffscreenSurface surface;
-    std::unique_ptr<QOpenGLFramebufferObject> target;
+    // Cache color texture and stencil attachments by layer dimensions.
+    QCache<quint64, QOpenGLFramebufferObject> targets(96 * 1024);
     Renderer renderer;
     renderer.cacheVideo = true;
     if (gpu) {
@@ -43,9 +44,14 @@ inline int serveImages(bool gpu = false) {
         if (!surface.isValid() || !context.makeCurrent(&surface))
             return 7;
         renderer.acceleratedLayer = [&](QSize size, const Renderer::Draw &draw) {
-            if (!target || target->size() != size)
-                target = std::make_unique<QOpenGLFramebufferObject>(
-                    size, QOpenGLFramebufferObject::CombinedDepthStencil);
+            quint64 key = (quint64(size.width()) << 32) | size.height();
+            auto target = targets.object(key);
+            if (!target) {
+                target =
+                    new QOpenGLFramebufferObject(size, QOpenGLFramebufferObject::CombinedDepthStencil);
+                check(targets.insert(key, target, qMax(1, size.width() * size.height() / 128)),
+                      "Layer exceeds GPU budget");
+            }
             check(target->isValid() && target->bind(), "OpenGL layer unavailable");
             auto gl = context.functions();
             gl->glDisable(GL_SCISSOR_TEST);
