@@ -1,7 +1,7 @@
 # Windows x64 offline installer
 
-The 5.0.0 MSI embeds its cabinet and installs per user into
-`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\5.0.0`. Windows Installer creates the Start menu shortcut
+The 6.0.0 MSI embeds its cabinet and installs per user into
+`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\6.0.0`. Windows Installer creates the Start menu shortcut
 and the Open With entry for .ozmp. Use Installed apps to repair or uninstall.
 Keep projects outside that directory. This development MSI is unsigned.
 
@@ -39,7 +39,7 @@ On a disposable clean Windows x64 user profile, run from PowerShell with an
 absolute path to the installer. Its .sha256 file must be alongside it.
 
 ```powershell
-./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-5.0.0-Windows-x64.msi
+./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-6.0.0-Windows-x64.msi
 ```
 
 The test temporarily limits PATH to system directories, installs the MSI,

@@ -506,6 +506,25 @@ int main(int argc, char **argv) {
         check(p.count() == 900, "frame count");
         auto endless = Project::read("examples/Endless.ozm");
         {
+            auto orbit = Project::read("examples/Orbit.ozm");
+            auto terminal = orbit;
+            terminal.mode = "Forward";
+            check(Route(terminal).position(terminal.steps().size() - 1, .28) == 1,
+                  "Terminal plane preview");
+            terminal.clips.append(VideoLayer{"cut.mp4", QString(64, '0')});
+            auto cut = terminal.json();
+            check(cut.contains("clips") && Project::parse(cut, QDir::current()).clips.size() == 1,
+                  "Single video with spatial controls");
+            auto data = orbit.json();
+            check(data["schemaVersion"] == 22 && Project::parse(data, QDir::current()).json() == data,
+                  "Plane mesh round trip");
+            auto animated = applyTemplate(endless, makeTemplate(orbit));
+            check(animated.steps()[0].flight == orbit.steps()[0].flight, "Tracking template");
+            data["schemaVersion"] = 21;
+            fails([&] { Project::parse(data, QDir::current()); });
+            auto &control = orbit.scenes[orbit.steps().first().scene].planes[0].v;
+            control[Plane::Count + 4] = 1.2;
+            fails([&] { orbit.validate(); });
             auto movie = endless;
             movie.fps = 60;
             auto &shot = movie.steps().first();

@@ -1,8 +1,12 @@
 #pragma once
 #include "controls.h"
 #include "flight.h"
+#include <QDrag>
+#include <QDropEvent>
 #include <QGridLayout>
+#include <QLineEdit>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QScrollArea>
 #include <QSlider>
@@ -12,6 +16,39 @@
 #include <QToolButton>
 
 namespace oz {
+class MotionTile final : public QToolButton {
+  public:
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (!(e->buttons() & Qt::LeftButton) || rect().contains(e->pos()))
+            return QToolButton::mouseMoveEvent(e);
+        setDown(false);
+        auto drag = new QDrag(this);
+        auto mime = new QMimeData;
+        mime->setData("application/x-omega-motion", text().toUtf8());
+        drag->setMimeData(mime);
+        drag->setPixmap(icon().pixmap(144, 80));
+        drag->exec(Qt::CopyAction);
+        drag->deleteLater();
+    }
+};
+class MotionDrop final : public QLabel {
+  public:
+    MotionDrop() : QLabel("Drop a motion here to apply it to this scene") {
+        setAcceptDrops(true);
+        setAlignment(Qt::AlignCenter);
+        setStyleSheet("border:1px dashed #6986aa;padding:9px;color:#9adce3;");
+    }
+    void dragEnterEvent(QDragEnterEvent *e) override {
+        if (dynamic_cast<MotionTile *>(e->source()))
+            e->acceptProposedAction();
+    }
+    void dropEvent(QDropEvent *e) override {
+        if (auto tile = dynamic_cast<MotionTile *>(e->source())) {
+            e->acceptProposedAction();
+            tile->click();
+        }
+    }
+};
 class CurvePlot final : public QWidget {
   public:
     Step &s;
@@ -48,12 +85,21 @@ class CurvePlot final : public QWidget {
             int y = int(height() * (.5 - .22 * i));
             p.drawLine(0, y, width(), y);
         }
-        QPolygonF curve;
-        for (int i = 0; i <= 400; i++)
-            curve << QPointF(14 + i * (width() - 28) / 400.,
-                             height() * (.5 - .22 * value(poseKey(s, i / 400.))));
-        p.setPen(QPen(QColor("#5be9ca"), 2));
-        p.drawPolyline(curve);
+        auto selected = channel;
+        for (int c = 0; c < 4; c++) {
+            channel = c;
+            QPolygonF curve;
+            for (int i = 0; i <= 400; i++)
+                curve << QPointF(14 + i * (width() - 28) / 400.,
+                                 height() * (.5 - .22 * value(poseKey(s, i / 400.))));
+            QColor color(QStringList{"#5be9ca", "#e8b65e", "#bc98ff", "#ff7992"}[c]);
+            if (selected != c)
+                color.setAlpha(105);
+            p.setPen(QPen(color, selected == c ? 3 : 1));
+            p.drawPolyline(curve);
+            p.drawText(16 + 85 * c, 20, QStringList{"Pan X", "Pan Y", "Zoom", "Roll"}[c]);
+        }
+        channel = selected;
         for (int j = 0; j < s.keys.size(); j++) {
             if (j == index)
                 for (int h : {-1, 1}) {
@@ -196,6 +242,11 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
     auto presets = new QWidget;
     tabs->addTab(presets, "Motion library");
     auto gallery = new QVBoxLayout(presets);
+    auto filter = new QLineEdit;
+    filter->setPlaceholderText("Find a motion by name…");
+    filter->setClearButtonEnabled(true);
+    gallery->addWidget(filter);
+    gallery->addWidget(new MotionDrop);
     auto scroll = new QScrollArea;
     auto shelf = new QWidget;
     scroll->setWidgetResizable(true);
@@ -352,11 +403,11 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
                 v[Rig::Shake] = strength;
         }
         styles << style;
-        auto b = new QToolButton;
+        auto b = new MotionTile;
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        b->setIconSize({202, 108});
+        b->setIconSize({238, 128});
         b->setText(names[i]);
-        cards->addWidget(b, i / 4, i % 4);
+        cards->addWidget(b, i / 3, i % 3);
         tiles << b;
         QObject::connect(b, &QToolButton::clicked, &d, [&, i] {
             s.rig = styles[i];
@@ -366,8 +417,19 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
             refresh();
         });
     }
+    QObject::connect(filter, &QLineEdit::textChanged, &d, [&](QString needle) {
+        int n = 0;
+        for (auto tile : tiles) {
+            bool show = tile->text().contains(needle.trimmed(), Qt::CaseInsensitive);
+            tile->setVisible(show);
+            if (show) {
+                cards->addWidget(tile, n / 3, n % 3);
+                ++n;
+            }
+        }
+    });
     int tick = 0;
-    auto thumb = source.scaled(202, 108, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    auto thumb = source.scaled(238, 128, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     QObject::connect(&animation, &QTimer::timeout, &d, [&] {
         if (tabs->currentIndex() != 2)
             return;

@@ -18,12 +18,18 @@ inline QString uuid() {
 }
 using Obj = QJsonObject;
 using Arr = QJsonArray;
+struct Plane {
+    enum { X, Y, Z, Pitch, Yaw, Roll, Scale, DriftX, DriftY, Shadow, Count };
+    std::array<double, Count + 9> v{};
+    bool operator==(const Plane &) const = default;
+};
 struct Scene {
     QString id = uuid(), file, hash;
     bool fit = false;
     double exposure = 0, warmth = 0;
     QStringList overlays;
     double contrast = 1, saturation = 1, gamma = 1;
+    std::array<Plane, 8> planes{};
 };
 struct CameraKey {
     double at = 0, dx = 0, dy = 0, stops = 0, angle = 0;
@@ -440,8 +446,11 @@ struct Flight {
     std::array<double, Count> fx{};
     using Path = QMap<int, std::array<double, 3>>;
     Path eye, aim;
+    bool autofocus = false, dollyZoom = false;
+    double curve = 0;
+    std::array<double, 3> at(const Path &path, double t) const { return sample(path, t, curve); }
     bool operator==(const Flight &) const = default;
-    static std::array<double, 3> sample(const Path &path, double u);
+    static std::array<double, 3> sample(const Path &path, double u, double curve = 0);
 };
 struct Step {
     QString scene;
@@ -564,6 +573,9 @@ class Renderer {
     void drawAsset(QPainter &, QString, bool);
 
   public:
+    bool mediaOnly = false;
+    using PaintPlane = std::function<void(QPainter &, int)>;
+    std::function<QImage(QSize, const QList<QPointF> &, const PaintPlane &)> acceleratedStack;
     using Draw = std::function<void(QPainter &)>;
     std::function<QImage(QSize, const Draw &)> acceleratedLayer;
     bool draftJpeg = false, cacheVideo = false;

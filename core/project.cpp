@@ -276,7 +276,7 @@ Obj Project::json(QString root) const {
     auto ref = [&](QString f) { return root.isEmpty() ? f : QDir(root).relativeFilePath(f); };
     Arr a;
     Obj rs;
-    bool graded = false;
+    bool graded = false, volume = false;
     for (auto &s : scenes) {
         Arr layers;
         for (auto &l : s.overlays)
@@ -288,6 +288,19 @@ Obj Project::json(QString root) const {
             graded = true;
             item["grade"] =
                 Obj{{"contrast", s.contrast}, {"saturation", s.saturation}, {"gamma", s.gamma}};
+        }
+        Arr surfaces;
+        bool transformed = false;
+        for (int k = 0; k < s.overlays.size(); k++) {
+            Arr values;
+            for (double v : s.planes.at(k).v)
+                values.append(v);
+            surfaces.append(values);
+            transformed |= s.planes.at(k) != Plane{};
+        }
+        if (transformed) {
+            item["planes"] = surfaces;
+            volume = true;
         }
         a.append(item);
     }
@@ -354,6 +367,10 @@ Obj Project::json(QString root) const {
                     fx.append(d);
                 item["flight"] =
                     Obj{{"eye", curve(p.flight.eye)}, {"aim", curve(p.flight.aim)}, {"effects", fx}};
+                if (p.flight.curve || p.flight.autofocus || p.flight.dollyZoom) {
+                    volume = true;
+                    item["tracking"] = Arr{p.flight.curve, p.flight.autofocus, p.flight.dollyZoom};
+                }
             }
             if (p.rig != Rig{}) {
                 Arr lens;
@@ -461,6 +478,9 @@ Obj Project::json(QString root) const {
         result["schemaVersion"] = 20;
     if (shutter)
         result["shutter"] = shutter;
+    // The scalar video field is valid only in schema 7, even for a single cut.
+    if (!clips.empty() && (cinema || volume || result["schemaVersion"].toInt() >= 8))
+        layered = true;
     Arr layers;
     for (const auto &video : clips) {
         Obj clip{{"uri", ref(video.file)}, {"sha256", video.hash}, {"first", video.first},
@@ -496,11 +516,17 @@ Obj Project::json(QString root) const {
         result["clips"] = layers;
     if (cinema)
         result["schemaVersion"] = 21;
+    if (volume)
+        result["schemaVersion"] = 22;
     if (!secondRoute.isEmpty())
         result["secondRoute"] = secondRoute;
     return result;
 }
 void Project::validate() const {
+    for (auto &sc : scenes)
+        for (auto &plane : sc.planes)
+            for (double value : plane.v)
+                check(qAbs(value) <= 1, "Plane control out of range");
     check(secondRoute.isEmpty() || routes.contains(secondRoute), "Missing second camera route");
     check(shutter == 0 || shutter == 90 || shutter == 180 || shutter == 360,
           "Unsupported shutter angle");
@@ -581,6 +607,7 @@ void Project::validate() const {
                       (p.mask.size() >= 3 && p.mask.size() <= 64 && p.mask.boundingRect().isValid() &&
                        p.mask.containsPoint({.5, .5}, Qt::OddEvenFill)),
                   "Invalid polygon");
+            check(p.flight.curve >= 0 && p.flight.curve <= 1, "Invalid curve tension");
             for (auto path : {&p.flight.eye, &p.flight.aim}) {
                 check(path->size() <= 64, "Too many spatial keys");
                 for (auto it = path->begin(); it != path->end(); ++it) {
@@ -634,7 +661,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 21, "Unsupported project format");
+    check(schema >= 1 && schema <= 22, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -755,6 +782,18 @@ Project Project::parse(const Obj &o, QDir d) {
         }
         for (auto layer : v["overlays"].toArray())
             s.overlays << QDir::cleanPath(d.absoluteFilePath(layer.toString()));
+        if (v.contains("planes")) {
+            auto surfaces = v["planes"].toArray();
+            check(schema >= 22 && v["planes"].isArray() && surfaces.size() == s.overlays.size() &&
+                      surfaces.size() <= 8,
+                  "Invalid plane count");
+            for (int k = 0; k < surfaces.size(); k++) {
+                auto values = surfaces[k].toArray();
+                check(values.size() == Plane::Count + 9, "Invalid depth mesh");
+                for (int n = 0; n < values.size(); n++)
+                    s.planes[k].v[n] = values[n].toDouble(2);
+            }
+        }
         p.scenes[s.id] = s;
     }
     auto rs = o["routes"].toObject();
@@ -770,6 +809,14 @@ Project Project::parse(const Obj &o, QDir d) {
             if (v.contains("ramp")) {
                 check(schema >= 19 && v["ramp"].isDouble(), "Invalid speed ramp");
                 t.ramp = v["ramp"].toDouble();
+            }
+            if (v.contains("tracking")) {
+                auto a = v["tracking"].toArray();
+                check(schema >= 22 && a.size() == 3 && a[1].isBool() && a[2].isBool(),
+                      "Invalid tracking");
+                t.flight.curve = a[0].toDouble(-1);
+                t.flight.autofocus = a[1].toBool();
+                t.flight.dollyZoom = a[2].toBool();
             }
             if (v.contains("flight")) {
                 auto obj = v["flight"].toObject();
@@ -918,7 +965,9 @@ Project applyTemplate(const Project &source, const Obj &spec) {
             if (val.toArray().size() == 13)
                 json["schemaVersion"] = qMax(20, json["schemaVersion"].toInt());
         if (move.contains("flight") || json["fps"].toInt() == 60)
-            json["schemaVersion"] = 21;
+            json["schemaVersion"] = qMax(21, json["schemaVersion"].toInt());
+        if (move.contains("tracking"))
+            json["schemaVersion"] = 22;
         move.remove("portals");
         move["scene"] = steps[i].scene;
         move.remove("seamStops");

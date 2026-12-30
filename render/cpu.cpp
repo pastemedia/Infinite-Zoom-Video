@@ -1,5 +1,6 @@
 #include "atmosphere.h"
 #include "core/studio.h"
+#include "planes.h"
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QSvgRenderer>
@@ -771,73 +772,111 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
         if (region.isEmpty())
             break;
         QImage layer;
-        for (int k = -1; k < scene.overlays.size(); ++k) {
-            auto draw = [&](QPainter &p) {
-                p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-                p.setViewport(-region.left(), -region.top(), size.width(), size.height());
-                p.setWindow(QRect(QPoint(), size));
-                p.setClipPath(clip);
-                auto model = matrix;
-                if (k >= 0 && r.endless.parallax && r.endless.depth[k] != 0)
-                    model = r.endless.motion(size, phase, r.endless.depth[k]) * matrix;
-                if (!depth && k >= 0 &&
-                    (steps[start].rig != Rig{} || steps[start].flight != Flight{})) {
-                    double plane = steps[start].rig.v[Rig::Track] ? 0 : (r.endless.depth[k]);
-                    model = r.endless.motion(size, phase, r.endless.depth[k]) * base *
-                            lens(steps[start], size, u, plane) * end;
-                }
-                p.setTransform(model);
-                drawAsset(p, k < 0 ? scene.file : scene.overlays[k], scene.fit);
-            };
-            if (acceleratedLayer)
-                layer = acceleratedLayer(region.size(), draw);
-            else {
-                if (layer.isNull())
-                    layer = QImage(region.size(), QImage::Format_ARGB32_Premultiplied);
-                check(!layer.isNull(), "Insufficient memory for composition");
-                layer.fill(Qt::transparent);
-                QPainter painter(&layer);
-                draw(painter);
+        auto paint = [&](QPainter &p, int k) {
+            p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+            p.setViewport(-region.left(), -region.top(), size.width(), size.height());
+            p.setWindow(QRect(QPoint(), size));
+            p.setClipPath(clip);
+            auto model = matrix;
+            if (k >= 0 && r.endless.parallax && r.endless.depth[k] != 0)
+                model = r.endless.motion(size, phase, r.endless.depth[k]) * matrix;
+            if (!depth && k >= 0 && (steps[start].rig != Rig{} || steps[start].flight != Flight{})) {
+                double plane = steps[start].rig.v[Rig::Track] ? 0 : (r.endless.depth[k]);
+                model = r.endless.motion(size, phase, r.endless.depth[k]) * base *
+                        lens(steps[start], size, u, plane) * end;
             }
-            check(!layer.isNull() && layer.size() == region.size(), "Scene rasterization failed");
-            if (!depth && rig[Rig::Aperture] > 0) {
-                double focus = rig[Rig::FocusStart] * (1 - u) + rig[Rig::FocusEnd] * u;
-                double plane = k < 0 ? 0 : r.endless.depth[k] * .5;
-                double radius = std::abs(plane - focus) * rig[Rig::Aperture] * size.width() / 95 *
-                                std::pow(std::sin(3.141592653589793 * u), 2);
-                if (radius > 1.1 && steps[start].flight.fx[Flight::Bokeh] > 0) {
-                    // Thin-lens circle of confusion on parallel artwork planes.
-                    double D = 2. - .8 * plane, S = 2. - .8 * focus, F = .05;
-                    double stop = 1.2 + 10 * (1 - rig[Rig::Aperture]);
-                    double coc = F * F * std::abs(D - S) / (stop * D * (S - F));
-                    double blur = steps[start].flight.fx[Flight::Bokeh] * coc * size.width() / .072 *
-                                  std::pow(std::sin(3.141592653589793 * u), 2);
-                    if (blur >= 1)
-                        layer = apertureDisk(layer, blur, steps[start].flight.fx[Flight::Squeeze]);
-                } else if (radius > 1.1)
-                    layer = layer
+            if (k >= 0 && scene.planes[k] != Plane{}) {
+                drawPlane(p, scene.planes[k], size, phase, model,
+                          [&] { drawAsset(p, scene.overlays[k], scene.fit); });
+                return;
+            }
+            p.setTransform(model);
+            drawAsset(p, k < 0 ? scene.file : scene.overlays[k], scene.fit);
+        };
+        auto focusRadii = [&](int k) -> std::pair<double, double> {
+            double focus = rig[Rig::FocusStart] * (1 - u) + rig[Rig::FocusEnd] * u;
+            if (steps[start].flight.autofocus) {
+                auto &flight = steps[start].flight;
+                focus = flight.at(flight.aim, u)[2];
+            }
+            double plane = k < 0 ? 0 : r.endless.depth[k] * .5;
+            double radius = std::abs(plane - focus) * rig[Rig::Aperture] * size.width() / 95 *
+                            std::pow(std::sin(3.141592653589793 * u), 2);
+            if (radius > 1.1 && steps[start].flight.fx[Flight::Bokeh] > 0) {
+                // Thin-lens circle of confusion on parallel artwork planes.
+                double D = 2. - .8 * plane, S = 2. - .8 * focus, F = .05;
+                double stop = 1.2 + 10 * (1 - rig[Rig::Aperture]);
+                double coc = F * F * std::abs(D - S) / (stop * D * (S - F));
+                double blur = steps[start].flight.fx[Flight::Bokeh] * coc * size.width() / .072 *
+                              std::pow(std::sin(3.141592653589793 * u), 2);
+                return {radius, blur};
+            }
+            return {radius, 0.};
+        };
+        bool batch = acceleratedStack && !depth && !scene.overlays.empty() &&
+                     size.width() * size.height() <= 8294400;
+        for (const auto &plane : scene.planes)
+            batch &= plane.v[Plane::Shadow] == 0;
+        if (batch) {
+            QList<QPointF> radii;
+            for (int k = -1; k < scene.overlays.size(); k++) {
+                auto [radius, blur] = focusRadii(k);
+                if (blur >= 6 || (radius > 1.1 && steps[start].flight.fx[Flight::Bokeh] == 0)) {
+                    batch = false;
+                    break;
+                }
+                radii << QPointF(blur * (1 + .45 * steps[start].flight.fx[Flight::Squeeze]), blur);
+            }
+            if (batch)
+                out = acceleratedStack(size, radii, paint);
+            check(!out.isNull() && out.size() == size, "Invalid GPU stack");
+        }
+        if (!batch)
+            for (int k = -1; k < scene.overlays.size(); k++) {
+                auto draw = [&](QPainter &p) { paint(p, k); };
+                if (acceleratedLayer)
+                    layer = acceleratedLayer(region.size(), draw);
+                else {
+                    if (layer.isNull())
+                        layer = QImage(region.size(), QImage::Format_ARGB32_Premultiplied);
+                    check(!layer.isNull(), "Insufficient memory for composition");
+                    layer.fill(Qt::transparent);
+                    QPainter painter(&layer);
+                    draw(painter);
+                }
+                check(!layer.isNull() && layer.size() == region.size(), "Scene rasterization failed");
+                if (!depth && rig[Rig::Aperture] > 0) {
+                    auto [radius, blur] = focusRadii(k);
+                    if (radius > 1.1 && steps[start].flight.fx[Flight::Bokeh] > 0) {
+                        if (blur >= 1)
+                            layer = apertureDisk(layer, blur, steps[start].flight.fx[Flight::Squeeze]);
+                    } else if (radius > 1.1)
+                        layer =
+                            layer
                                 .scaled(qMax(1, int(layer.width() / radius)),
                                         qMax(1, int(layer.height() / radius)), Qt::IgnoreAspectRatio,
                                         Qt::SmoothTransformation)
                                 .scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-            }
-            for (int y = region.top(); y <= region.bottom(); ++y) {
-                auto src = reinterpret_cast<const QRgb *>(layer.constScanLine(y - region.top()));
-                auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
-                for (int x = region.left(); x <= region.right(); ++x) {
-                    QRgb pixel = src[x - region.left()];
-                    int alpha = qAlpha(pixel);
-                    if (alpha == 255)
-                        dst[x] = pixel;
-                    else if (k < 0 || alpha) {
-                        if (!alpha && !clip.contains(QPointF(x + .5, y + .5)))
-                            continue;
-                        dst[x] =
-                            mix(k < 0 ? qRgb(16, 20, 26) : dst[x], qUnpremultiply(pixel), alpha / 255.);
+                }
+                if (k >= 0 && scene.planes[k].v[Plane::Shadow] > 0)
+                    castShade(out, layer, region, scene.planes[k].v[Plane::Shadow], phase, clip);
+                for (int y = region.top(); y <= region.bottom(); ++y) {
+                    auto src = reinterpret_cast<const QRgb *>(layer.constScanLine(y - region.top()));
+                    auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
+                    for (int x = region.left(); x <= region.right(); ++x) {
+                        QRgb pixel = src[x - region.left()];
+                        int alpha = qAlpha(pixel);
+                        if (alpha == 255)
+                            dst[x] = pixel;
+                        else if (k < 0 || alpha) {
+                            if (!alpha && !clip.contains(QPointF(x + .5, y + .5)))
+                                continue;
+                            dst[x] = mix(k < 0 ? qRgb(16, 20, 26) : dst[x], qUnpremultiply(pixel),
+                                         alpha / 255.);
+                        }
                     }
                 }
             }
-        }
         for (const auto &side : s.portals) {
             Step port;
             port.x = side.x;
@@ -853,8 +892,13 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
             painter.setTransform(transform);
             painter.setClipRect(canvas, Qt::IntersectClip);
             drawAsset(painter, other.file, other.fit);
-            for (auto &file : other.overlays)
-                drawAsset(painter, file, other.fit);
+            for (int k = 0; k < other.overlays.size(); k++) {
+                auto draw = [&] { drawAsset(painter, other.overlays[k], other.fit); };
+                if (other.planes[k] == Plane{})
+                    draw();
+                else
+                    drawPlane(painter, other.planes[k], size, phase, transform, draw);
+            }
         }
         std::array<double, 3> stops{};
         if (depth > 0) {
@@ -937,7 +981,11 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         copy.active = pr.secondRoute;
         secondary.emplace(copy);
     }
-    int samples = pr.shutter ? 4 : 1;
+    if (mediaOnly) {
+        out = QImage(size, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+    }
+    int samples = mediaOnly ? 0 : pr.shutter ? 4 : 1;
     for (int i = 0; i < samples; ++i) {
         double time = frame + ((i + .5) / samples - .5) * pr.shutter / 360.;
         if (time < 0 && pr.mode == "Loop")
@@ -1028,10 +1076,13 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
             }
         };
         if (acceleratedLayer) {
-            out = acceleratedLayer(size, [&](QPainter &painter) {
-                      painter.drawImage(0, 0, out);
-                      composite(painter);
-                  }).convertToFormat(QImage::Format_RGB32);
+            out = acceleratedLayer(size,
+                                   [&](QPainter &painter) {
+                                       painter.drawImage(0, 0, out);
+                                       composite(painter);
+                                   })
+                      .convertToFormat(mediaOnly ? QImage::Format_ARGB32_Premultiplied
+                                                 : QImage::Format_RGB32);
             check(!out.isNull(), "GPU composition failed");
         } else {
             QPainter painter(&out);

@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "core/alignment.h"
 #include "core/automation.h"
+#include "core/recipe.h"
 #include "core/studio.h"
 #include "depth.h"
 #include "exportprofile.h"
@@ -89,6 +90,15 @@ int cli(QStringList args) {
                 bundle(p, dest);
             }
             info({{"output", dest}, {"steps", int(p.steps().size())}});
+            return 0;
+        }
+        if (cmd == "recipe") {
+            auto target = arg("out");
+            check(target.endsWith(".ozmp", Qt::CaseInsensitive) && !QFileInfo::exists(target),
+                  "Choose a new package");
+            auto result = recipe(p, QJsonDocument::fromJson(readFile(arg("recipe"), 65536)).object());
+            bundle(result, target);
+            info({{"output", target}});
             return 0;
         }
         if (cmd == "inspect") {
@@ -251,7 +261,8 @@ int cli(QStringList args) {
                     if (category && map.isNull())
                         map = relativeDepth(source, category);
                     depthRoute(p, index, source, temp.path(), qRound(2.55 * threshold), map,
-                               args.contains("--remove"), args.contains("--planes"));
+                               args.contains("--remove"),
+                               arg("layers", args.contains("--planes") ? "3" : "2").toInt());
                 } else {
                     auto outer = expandArtwork(image(index), cancel, args.contains("--neural"));
                     insertExpansion(p, index, outer, temp.filePath("expansion.png"));
@@ -313,9 +324,14 @@ int cli(QStringList args) {
         status = 4;
         auto profile = ExportProfile::resolve(preset, {p.w, p.h});
         bool png = profile.suffix.isEmpty(), mp4 = profile.suffix == ".mp4";
+        bool mov = profile.suffix == ".mov", alpha = preset == "alpha-4444";
+        check(!alpha || !p.clips.empty() || !p.captions.empty(),
+              "Alpha export requires captions or timed video layers");
         QSize size = profile.size;
         QString videoEncoder = "libvpx-vp9";
-        QString audioEncoder = mp4 ? "aac" : "libopus";
+        if (mov)
+            videoEncoder = "prores_ks";
+        QString audioEncoder = (mp4 || mov) ? "aac" : "libopus";
         if (!png) {
             auto capabilities = run("ffmpeg", {"-hide_banner", "-encoders"});
             auto available = [&](const QString &name) {
@@ -323,8 +339,9 @@ int cli(QStringList args) {
             };
             if (mp4)
                 videoEncoder = available("libopenh264") ? "libopenh264" : "libx264";
-            check(available(videoEncoder),
-                  mp4 ? "H.264 unavailable. Try WebM or PNG." : "VP9 unavailable. Use png-sequence.");
+            check(available(videoEncoder), mov   ? "ProRes encoder unavailable"
+                                           : mp4 ? "H.264 unavailable. Try WebM or PNG."
+                                                 : "VP9 unavailable. Use png-sequence.");
             check(p.audio.file.isEmpty() || available(audioEncoder),
                   "Missing audio encoder: " + audioEncoder);
         }
@@ -340,7 +357,7 @@ int cli(QStringList args) {
         QLockFile lock(job + "/worker.lock");
         check(lock.tryLock(), "Job busy");
         QString manifest = job + "/manifest.json";
-        bool gpu = args.contains("--gpu");
+        bool gpu = !alpha && args.contains("--gpu");
         QImage initial;
         if (gpu) {
             try {
@@ -355,7 +372,7 @@ int cli(QStringList args) {
         Obj identity{{"project", p.json()},
                      {"hashes", hashes},
                      {"preset", preset},
-                     {"renderer", QString(gpu ? "gl7-" : "7-") + qVersion()}};
+                     {"renderer", QString(gpu ? "gl8-" : "8-") + qVersion()}};
         QByteArray key =
             QCryptographicHash::hash(QJsonDocument(identity).toJson(), QCryptographicHash::Sha256)
                 .toHex();
@@ -418,6 +435,7 @@ int cli(QStringList args) {
                 digest(file) == done.at(n).toString())
                 continue;
             status = 7;
+            renderer.mediaOnly = alpha;
             auto img = !gpu     ? renderer.frame(p, route, n, size)
                        : n == 0 ? std::move(initial)
                                 : ImagePipe::frame(p, n, size, false, true);
@@ -510,7 +528,10 @@ int cli(QStringList args) {
         }
         encode << "-t" << QString::number(p.seconds);
         encode += QStringList{"-vf",
-                              "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
+                              QString("scale=out_color_matrix=bt709:out_range=tv,format=") +
+                                  (alpha ? "yuva444p10le"
+                                   : mov ? "yuv422p10le"
+                                         : "yuv420p"),
                               "-colorspace",
                               "bt709",
                               "-color_primaries",
@@ -522,7 +543,9 @@ int cli(QStringList args) {
                               "-threads",
                               "4"};
         const auto hardware = encode.indexOf("-c:v");
-        if (mp4) {
+        if (mov) {
+            encode << "-profile:v" << (alpha ? "4" : "2") << "-f" << "mov";
+        } else if (mp4) {
             encode << "-g" << QString::number(p.fps * 2);
             if (videoEncoder == "libopenh264")
                 encode << "-b:v"
@@ -573,13 +596,17 @@ int cli(QStringList args) {
         auto streams = QJsonDocument::fromJson(probe).object()["streams"].toArray();
         if (!p.audio.file.isEmpty()) {
             auto audio = streams.at(1).toObject();
-            check(audio["codec_name"] == (mp4 ? "aac" : "opus") &&
+            check(audio["codec_name"] == ((mp4 || mov) ? "aac" : "opus") &&
                       audio["sample_rate"].toString() == "48000" &&
                       audio["nb_read_frames"].toString().toInt() > 0,
                   "Audio verification failed");
         }
         auto stream = streams.at(0).toObject();
-        check(stream["codec_name"] == (mp4 ? "h264" : "vp9") && stream["pix_fmt"] == "yuv420p" &&
+        check(stream["codec_name"] == (mov   ? "prores"
+                                       : mp4 ? "h264"
+                                             : "vp9") &&
+                  (alpha ? stream["pix_fmt"].toString().startsWith("yuva444p")
+                         : stream["pix_fmt"] == (mov ? "yuv422p10le" : "yuv420p")) &&
                   stream["width"].toInt() == size.width() &&
                   stream["height"].toInt() == size.height() &&
                   stream["nb_read_frames"].toString().toInt() == p.count() &&

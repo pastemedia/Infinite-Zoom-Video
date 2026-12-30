@@ -4,22 +4,31 @@ Native C++20 / Qt 6 development build. Create an endless loop or a one-way camer
 
 ## Install on Windows x64
 
-**Windows users** Install 5.0.0 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 6.0.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-5.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-5.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-6.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-6.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and seven demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-5.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-6.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
-## What's new in 5.0
+## What's new in 6.0
+
+Open the Orbit demo, press Ctrl+Shift+L and choose **Spatial paths**. Drag the colored axis tips to move the camera or its target. Set Bézier flow above zero for smooth travel through keys. Alt+Left and Alt+Right seek motion keys. Filter the motion library, then click a tile or drag it to the drop zone.
+
+- **Journey** includes depth separation into 2–9 total planes, perspective bridges, motion recipes and project history. In Layer stack select an overlay and open **Plane & mesh** for perspective, travel, shadow and a nine-point relief grid. Overlay order controls occlusion.
+- **View → Workspaces** offers three starting layouts and three saved slots. **Help → Benchmark preview** times eight samples after warming each backend. OpenGL can blend foreground layers in linear light using a shared texture stack. Large blur, shadows, nested portals, grading and 8K still require CPU work.
+- **Export** adds prores-422 at project size, 8k-prores at the 8K sequence dimensions, and alpha-4444 for transparent titles and timed video layers at project size. The alpha profile excludes scene artwork. It requires captions or timed clips. The image sources remain 8-bit. Leave room for both the PNG scratch sequence and the movie.
+- The [illustrated handbook](docs/Handbook.html) is available offline from Help. [Motion scripting](sdk/README.md) includes a data-only recipe example and optional Python bindings.
+
+## Camera and journey basics
 
 Choose **Start a guided project** on the welcome screen, or load Endless and press **Ctrl+Shift+L**.
 
-- **Spatial paths** has independent Camera and Target tracks. Scrub to a time, click to insert a point, then drag it. Front controls XY, Top controls XZ and Side controls ZY. Perspective is a projection guide for the controls. The rig moves over parallel artwork planes. It does not import meshes. Use the camera preview to inspect the actual crop and parallax.
+- **Spatial paths** has independent Camera and Target tracks. Scrub to a time, click to insert a point, then drag it. Front controls XY, Top controls XZ and Side controls ZY. Perspective shows the direction guide and draggable axes. The rig moves over artwork planes with optional perspective relief. It does not import meshes. Use the camera preview to inspect the actual crop and parallax.
 - **Motion library** offers 59 animated choices and a reset. **Bézier graph** can move a group by time range. The linked channels retain their original spacing.
 - **Lens & weather** includes spiral, lens distortion, anamorphic stretch, shake damping, fog, rain, snow, dust, shafts of light and moving shade. Aperture disk uses the focus and aperture settings in the 3D camera tab. Motion and effects return to neutral at scene boundaries.
 - The left toolbar opens projects, camera controls, one-click endless loops, route connections, the layer stack, checks and queued exports. Drag from one node in **Route map** to another to build a connected route. **Journey → Split-screen cameras** combines the current route on the left with another on the right. Each view uses the middle half of its frame. Captions and video overlays span the whole output.
-- **Three-plane photo** uses local inference to create a background and two cutouts. **Select or remove subject** offers 20 categories, plus any detected object. Correct the mask before saving. Removal reconstructs hidden regions from nearby textures and may leave artifacts. **Generate intermediate scene** inserts a depth-guided blend of the parent crop and neural extension of the next scene. Use a rectangular portal between 1 and 90 percent. These tools write new packages and preserve the source artwork.
-- Select **60** under FPS before adding timed media. **8k-png** writes PNG sequences up to 7680 × 4320, including upright output. Square output is 5760 × 5760. It does not encode an 8K movie. Budget about 7.5 GiB per second at 60 fps for uncompressed 8K frames. Use a proxy for editing. Preview speed depends on the project and hardware.
+- **Three-plane photo** uses local inference to create a background and two cutouts. **Select or remove subject** offers 20 categories, plus any detected object. Correct the mask before saving. Removal reconstructs hidden regions from nearby textures and may leave artifacts. **Generate intermediate scene** inserts a depth-guided blend of the parent crop and neural extension of the next scene. Use an upright rectangular or perspective portal without a custom mask. These tools write new packages and preserve the source artwork.
+- Select **60** under FPS before adding timed media. **8k-png** writes PNG sequences up to 7680 × 4320, including upright output. Square output is 5760 × 5760. Choose **8k-prores** for a movie instead. Budget about 7.5 GiB per second at 60 fps for uncompressed 8K frames. Use a proxy for editing. Preview speed depends on the project and hardware.
 - **Help → Performance report** shows the actual preview backend, skips and cache use. An interrupted GUI session prompts a recovery reminder on next launch.
 
 ## Camera and workspace in 4.0

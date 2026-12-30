@@ -1,5 +1,6 @@
 #pragma once
 #include "core/studio.h"
+#include "glstack.h"
 #include <QOffscreenSurface>
 #include <QOpenGLContext>
 #include <QOpenGLFunctions>
@@ -34,6 +35,7 @@ inline int serveImages(bool gpu = false) {
     QOffscreenSurface surface;
     // Cache color texture and stencil attachments by layer dimensions.
     QCache<quint64, QOpenGLFramebufferObject> targets(96 * 1024);
+    std::unique_ptr<GLStack> stack;
     Renderer renderer;
     renderer.cacheVideo = true;
     if (gpu) {
@@ -43,6 +45,11 @@ inline int serveImages(bool gpu = false) {
         surface.create();
         if (!surface.isValid() || !context.makeCurrent(&surface))
             return 7;
+        stack = std::make_unique<GLStack>();
+        renderer.acceleratedStack = [&](QSize size, const QList<QPointF> &count,
+                                        const Renderer::PaintPlane &draw) {
+            return stack->render(size, count, draw);
+        };
         renderer.acceleratedLayer = [&](QSize size, const Renderer::Draw &draw) {
             quint64 key = (quint64(size.width()) << 32) | size.height();
             auto target = targets.object(key);

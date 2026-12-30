@@ -1,6 +1,7 @@
 #include "cinematic.h"
 #include "controls.h"
 #include "core/automation.h"
+#include "core/recipe.h"
 #include "core/studio.h"
 #include "exportprofile.h"
 #include "framecache.h"
@@ -1316,9 +1317,15 @@ class Editor : public QMainWindow {
                 last = end;
             };
             int count = r.ends.size();
-            for (int i = 0; i < count; i++)
-                for (const auto &key : r.steps[i].keys) {
-                    double pos = r.position(i, key.at);
+            for (int i = 0; i < count; i++) {
+                QList<double> times;
+                for (const auto &k : r.steps[i].keys)
+                    times << k.at;
+                for (auto path : {&r.steps[i].flight.eye, &r.steps[i].flight.aim})
+                    for (auto k : path->keys())
+                        times << k / 1000.;
+                for (double t : times) {
+                    double pos = r.position(i, t);
                     if (r.mode == "Loop") {
                         for (int cycle = 0; cycle < r.endless.cycles; ++cycle)
                             ribbon->markers
@@ -1328,6 +1335,8 @@ class Editor : public QMainWindow {
                     else
                         ribbon->markers << (r.mode == "Reverse" ? 1 - pos : pos);
                 }
+            }
+            std::sort(ribbon->markers.begin(), ribbon->markers.end());
             if (!count)
                 append(0, 1);
             else if (r.mode == "Loop") {
@@ -1553,7 +1562,7 @@ class Editor : public QMainWindow {
             auto root = QCoreApplication::applicationDirPath() + "/examples/";
             if (!QDir(root).exists())
                 root = "examples/";
-            for (auto name : {"Endless", "Journey", "InfiniteBook", "Five", "Canal", "Window"})
+            for (auto name : {"Endless", "Journey", "InfiniteBook", "Five", "Canal", "Window", "Orbit"})
                 paths.append(root + name + ".ozm");
         } else if (testing) {
             paths = {path};
@@ -1734,12 +1743,62 @@ class Editor : public QMainWindow {
                 if (!dir.endsWith(".ozm"))
                     dir += ".ozm";
             }
+            if (QFileInfo::exists(dir + "/project.json")) {
+                auto prev = Project::read(dir);
+                QDir hist(dir + "/autosave");
+                check(hist.mkpath("."), "Cannot make version history");
+                writeFile(hist.filePath(QString::number(QDateTime::currentMSecsSinceEpoch()) + ".json"),
+                          QJsonDocument(prev.json(hist.absolutePath())).toJson());
+            }
             project.save(dir);
             path = dir;
             dirty = false;
             sync();
             remember(dir);
             note("Saved " + dir);
+        });
+    }
+
+  public:
+    void versions(bool last = false) {
+        auto folder = last ? recent.value("lastSnapshot").toString() : path + "/autosave";
+        if (folder.isEmpty() || (!last && path.isEmpty())) {
+            note("Save the project to start local history.");
+            return;
+        }
+        auto files = QDir(folder).entryInfoList({"*.json"}, QDir::Files, QDir::Time);
+        if (files.isEmpty()) {
+            note("No saved versions yet.");
+            return;
+        }
+        QStringList options;
+        for (auto &f : files)
+            options << f.lastModified().toString("ddd d MMM yyyy    HH:mm:ss.zzz") + "    " +
+                           f.completeBaseName();
+        int at = 0;
+        if (!last) {
+            auto pick = QInputDialog::getItem(this, "Project history", "Restore a version as an edit",
+                                              options, 0, false);
+            at = options.indexOf(pick);
+        }
+        if (at < 0)
+            return;
+        guard([&] {
+            auto saved = Project::read(files[at].absoluteFilePath());
+            Route verify(saved);
+            if (last && !discard())
+                return;
+            if (last) {
+                path.clear();
+                undo.clear();
+                redo.clear();
+                project = saved;
+                dirty = true;
+                stop();
+                refresh(0);
+            } else
+                change([&] { project = saved; }, true, 0);
+            note("Snapshot restored. Save to keep this version.");
         });
     }
     void backup() {
@@ -1756,8 +1815,10 @@ class Editor : public QMainWindow {
             check(d.mkpath("."), "Cannot create autosave");
             writeFile(d.filePath(QString::number(QDateTime::currentMSecsSinceEpoch()) + ".json"),
                       QJsonDocument(project.json(d.absolutePath())).toJson());
+            recent.setValue("lastSnapshot", d.absolutePath());
+            recent.sync();
             auto files = d.entryList({"*.json"}, QDir::Files, QDir::Name);
-            while (files.size() > 10)
+            while (files.size() > 30)
                 QFile::remove(d.filePath(files.takeFirst()));
         } catch (const std::exception &e) {
             note(e.what());
@@ -1878,6 +1939,73 @@ class Editor : public QMainWindow {
         rebuild();
         auto commands = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         root->addWidget(commands);
+        auto transform = commands->addButton("Plane & mesh…", QDialogButtonBox::ActionRole);
+        connect(transform, &QPushButton::clicked, &d, [&] {
+            auto item = tree->currentItem();
+            if (!item || !item->data(0, Qt::UserRole).isValid()) {
+                QMessageBox::information(&d, "Plane", "Select an artwork overlay first.");
+                return;
+            }
+            int n = item->data(0, Qt::UserRole).toInt();
+            QDialog panel(&d);
+            panel.setWindowTitle("Plane   /   " + item->text(0));
+            auto grid = new QGridLayout(&panel);
+            auto preview = new QLabel;
+            preview->setMinimumSize(400, 222);
+            preview->setAlignment(Qt::AlignCenter);
+            grid->addWidget(preview, 0, 2, 6, 3);
+            auto before = scene.planes[n];
+            auto &v = scene.planes[n].v;
+            QTimer timer;
+            timer.setSingleShot(true);
+            auto time = new QSlider(Qt::Horizontal);
+            time->setRange(0, draft.count() - 1);
+            time->setValue(keyFrame(draft, Route(draft), row(), .28));
+            grid->addWidget(time, 6, 2, 1, 3);
+            connect(time, &QSlider::valueChanged, &panel, [&] { timer.start(100); });
+            connect(&timer, &QTimer::timeout, &panel, [&] {
+                try {
+                    preview->setPixmap(QPixmap::fromImage(ImagePipe::frame(
+                        draft, time->value(),
+                        QSize(draft.w, draft.h).scaled(420, 230, Qt::KeepAspectRatio), true)));
+                } catch (const std::exception &e) {
+                    preview->setText(e.what());
+                }
+            });
+            QStringList names = {"Position X", "Position Y", "Depth Z",  "Pitch",    "Yaw",
+                                 "Roll",       "Scale",      "Travel X", "Travel Y", "Cast shadow"};
+            grid->addWidget(new QLabel("Depth mesh    /    far −100    near +100"), 7, 2, 1, 3);
+            QList<QSpinBox *> inputs;
+            for (int i = 0; i < int(v.size()); i++) {
+                auto box = new QSpinBox;
+                inputs << box;
+                box->setRange(i == Plane::Shadow ? 0 : -100, 100);
+                box->setValue(qRound(100 * v[i]));
+                if (i < Plane::Count) {
+                    grid->addWidget(new QLabel(names[i]), i, 0);
+                    grid->addWidget(box, i, 1);
+                } else {
+                    int k = i - Plane::Count;
+                    grid->addWidget(box, 8 + k / 3, 2 + k % 3);
+                }
+                connect(box, &QSpinBox::valueChanged, &panel, [&, i](int x) {
+                    v[i] = x * .01;
+                    timer.start(100);
+                });
+            }
+            auto actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel |
+                                                QDialogButtonBox::Reset);
+            grid->addWidget(actions, 11, 0, 1, 5);
+            connect(actions->button(QDialogButtonBox::Reset), &QPushButton::clicked, &panel, [&] {
+                for (auto b : inputs)
+                    b->setValue(0);
+            });
+            connect(actions, &QDialogButtonBox::accepted, &panel, &QDialog::accept);
+            connect(actions, &QDialogButtonBox::rejected, &panel, &QDialog::reject);
+            timer.start(1);
+            if (!panel.exec())
+                scene.planes[n] = before;
+        });
         for (int dir : {-1, 1}) {
             auto b = commands->addButton(dir < 0 ? "Move back" : "Move forward",
                                          QDialogButtonBox::ActionRole);
@@ -1889,6 +2017,7 @@ class Editor : public QMainWindow {
                 if (n + dir < 0 || n + dir >= scene.overlays.size())
                     return;
                 scene.overlays.swapItemsAt(n, n + dir);
+                std::swap(scene.planes[n], scene.planes[n + dir]);
                 rebuild();
                 tree->setCurrentItem(tree->topLevelItem(0)->child(n + dir));
             });
@@ -2084,7 +2213,7 @@ class Editor : public QMainWindow {
                                    "--out",
                                    out};
             if (!operation.isEmpty())
-                command << operation;
+                command << operation.split(' ');
             startExport(command);
             pauseButton->hide();
             note("Estimating depth locally…");
@@ -3221,6 +3350,30 @@ class Editor : public QMainWindow {
                 seek(frame);
             }
         });
+        tools->addAction("Apply motion recipe…", this, [this] {
+            if (steps().empty()) {
+                note("Open a project first.");
+                return;
+            }
+            auto f = QFileDialog::getOpenFileName(this, "Apply motion recipe",
+                                                  QCoreApplication::applicationDirPath() + "/sdk",
+                                                  "Omega recipes (*.ozfx)");
+            if (!f.isEmpty())
+                change(
+                    [&] {
+                        project = recipe(project, QJsonDocument::fromJson(readFile(f, 65536)).object());
+                    },
+                    true);
+        });
+        tools->addAction("Project history…", this, [this] { versions(); });
+        tools->addAction("Recover latest snapshot…", this, [this] { versions(true); });
+        tools->addAction("Separate depth planes…", this, [this] {
+            bool ok = false;
+            int layers = QInputDialog::getInt(this, "Photo depth", "Total planes including background",
+                                              6, 2, 9, 1, &ok);
+            if (ok)
+                photoDepth(false, QString("--layers %1").arg(layers));
+        });
         tools->addAction("Three-plane photo…", this, [this] { photoDepth(false, "--planes"); });
         tools->addAction("Select or remove subject…", this, [this] {
             QStringList labels = {"Airplane",     "Bicycle",      "Bird",
@@ -3490,6 +3643,47 @@ class Editor : public QMainWindow {
         action("Check quality", "Check project", [this] { review(); });
         action("Export", "Queue render", [this] { exportJob(true); });
         view->addAction(rail->toggleViewAction());
+        help->addAction("Illustrated handbook", this, [this] {
+            auto f = QCoreApplication::applicationDirPath() + "/Handbook.html";
+            if (!QFileInfo::exists(f))
+                f = QFileInfo("docs/Handbook.html").absoluteFilePath();
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(f)))
+                note("Cannot open handbook.");
+        });
+        help->addAction("Benchmark preview…", this, [this] {
+            if (steps().empty()) {
+                note("Open a project first.");
+                return;
+            }
+            stop();
+            auto state = project;
+            auto size = QSize(state.w, state.h).scaled(960, 540, Qt::KeepAspectRatio);
+            QProgressDialog progress("Measuring preview…", "Stop", 0, 16, this);
+            progress.setWindowModality(Qt::WindowModal);
+            progress.show();
+            QString message;
+            for (bool gpu : {false, true}) {
+                QString name = gpu ? "OpenGL" : "CPU";
+                try {
+                    QElapsedTimer timer;
+                    for (int i = -1; i < 8; i++) {
+                        progress.setValue((gpu ? 8 : 0) + qMax(0, i));
+                        if (progress.wasCanceled())
+                            return;
+                        if (i == 0)
+                            timer.start();
+                        ImagePipe::frame(state, qMax(i, 0) * state.count() / 8, size, true, gpu);
+                    }
+                    message += name + QString("    %1 ms/frame\n").arg(timer.elapsed() / 8., 0, 'f', 1);
+                } catch (const std::exception &) {
+                    message += name + "    unavailable\n";
+                }
+            }
+            progress.close();
+            QMessageBox::information(
+                this, "Preview benchmark",
+                QString("8 samples   •   %1 × %2\n").arg(size.width()).arg(size.height()) + message);
+        });
         help->addAction("Performance report…", this, [this] {
             QString text = QString("Qt %1   ·   %2\nPreview %3   ·   %4 shown   ·   %5 skipped\nCache "
                                    "%6 KiB   ·   %7 hits\nQueued exports %8")
@@ -3736,6 +3930,37 @@ class Editor : public QMainWindow {
         auto inspector = new QWidget;
         scroll->setWidget(inspector);
         auto inspectorPanel = dock(scroll, "Inspector", Qt::RightDockWidgetArea);
+        for (int dir : {-1, 1})
+            view->addAction(
+                dir < 0 ? "Previous motion key" : "Next motion key", this,
+                [this, dir] {
+                    int current = timeline->value(), best = dir > 0 ? project.count() : -1;
+                    for (double pos : ribbon->markers) {
+                        int n = qMin(project.count() - 1, qRound(project.count() * pos));
+                        if ((n - current) * dir > 0 && (best - n) * dir > 0)
+                            best = n;
+                    }
+                    if (best >= 0 && best < project.count()) {
+                        stop();
+                        seek(best);
+                    }
+                },
+                QKeySequence(dir < 0 ? "Alt+Left" : "Alt+Right"));
+        auto layouts = view->addMenu("Workspaces");
+        for (int i = 0; i < 3; i++)
+            layouts->addAction(QStringList{"Editing", "Scene review", "Focus"}[i], this, [=] {
+                scenesPanel->setVisible(i < 2);
+                inspectorPanel->setVisible(i == 0);
+            });
+        for (int i = 1; i <= 3; i++) {
+            auto key = QString("workspaces/%1").arg(i);
+            layouts->addAction(QString("Store layout %1").arg(i), this,
+                               [=] { QSettings("Omega", "Studio").setValue(key, split->saveState()); });
+            layouts->addAction(QString("Load layout %1").arg(i), this, [=, this] {
+                if (!split->restoreState(QSettings("Omega", "Studio").value(key).toByteArray()))
+                    note("Save this layout first.");
+            });
+        }
         view->addAction("Save workspace", this, [split] {
             QSettings("Omega", "Studio").setValue("workspace4", split->saveState());
         });
@@ -3967,7 +4192,10 @@ class Editor : public QMainWindow {
         });
         button(layers, "Remove last overlay", [&] {
             if (row() >= 0 && !scene().overlays.empty())
-                change([&] { scene().overlays.removeLast(); });
+                change([&] {
+                    scene().overlays.removeLast();
+                    scene().planes[scene().overlays.size()] = {};
+                });
         });
         auto trackbar = new QHBoxLayout;
         layout->addLayout(trackbar);
@@ -4279,7 +4507,7 @@ class Editor : public QMainWindow {
         tick.setTimerType(Qt::PreciseTimer);
         tick.start(8);
         connect(&autosave, &QTimer::timeout, this, [&] { backup(); });
-        autosave.start(60000);
+        autosave.start(20000);
         connect(&worker, &QProcess::readyReadStandardOutput, this, [&] {
             progress += worker.readAllStandardOutput();
             while (progress.contains('\n')) {
@@ -4399,8 +4627,9 @@ int main(int argc, char **argv) {
             return oz::serveImages();
         return oz::cli(app.arguments());
     }
-    if (argc > 1 && QStringList{"validate", "inspect", "render", "package", "unpack"}.contains(
-                        QString::fromLocal8Bit(argv[1]))) {
+    if (argc > 1 &&
+        QStringList{"validate", "inspect", "recipe", "render", "package", "unpack"}.contains(
+            QString::fromLocal8Bit(argv[1]))) {
         QCoreApplication app(argc, argv);
         return oz::cli(app.arguments());
     }
@@ -4440,7 +4669,16 @@ int main(int argc, char **argv) {
     QSettings health("Omega", "Studio");
     const bool session = app.arguments().size() <= 2 && QGuiApplication::platformName() != "offscreen";
     if (session) {
-        if (health.value("activeSession", false).toBool())
+        if (health.value("activeSession", false).toBool() && app.arguments().size() == 1 &&
+            QSettings(QSettings::IniFormat, QSettings::UserScope, "Omega", "InfiniteZoom")
+                .contains("lastSnapshot")) {
+            QTimer::singleShot(0, &editor, [&editor] {
+                if (QMessageBox::question(&editor, "Recovery",
+                                          "Open the most recent autosave as a recovered copy?") ==
+                    QMessageBox::Yes)
+                    editor.versions(true);
+            });
+        } else if (health.value("activeSession", false).toBool())
             editor.statusBar()->showMessage("An earlier session did not close normally. Open your "
                                             "project to check autosave recovery.",
                                             12000);

@@ -6,7 +6,7 @@ Use [the offline form](Moderator.html) for the 4.0 camera session. Prepare a one
 
 ## Setup
 
-Use a disposable local account, the 5.0.0 offline installer and a new writable project folder with 12 GiB free. Use the packaged demos. Record the screen size, Windows scaling, build and input method. Ask for consent before taking notes or recording. Use a participant code and avoid personal files. Do not demonstrate the editor first.
+Use a disposable local account, the 6.0.0 offline installer and a new writable project folder with 12 GiB free. Use the packaged demos. Record the screen size, Windows scaling, build and input method. Ask for consent before taking notes or recording. Use a participant code and avoid personal files. Do not demonstrate the editor first.
 
 Read aloud “We are testing the software. You can stop at any time. Please describe what you expect to happen as you work. If something looks uncertain, tell me what you would do next.”
 
@@ -33,3 +33,15 @@ Finish with “Which control, if any, was hardest to understand?” and “What 
 ## Optional 4.0 follow-up
 
 Ask participants to compare an orbit with their original framing, refine a curve tangent, open a second portal destination, correct the selected foreground and queue two renders. Record whether they can identify the active route, preserve prior edits and recover from a cancelled render. Log the actual encoder and driver separately from subjective playback quality.
+
+## Orbit follow-up for 6.0
+
+Use a separate session and a disposable project. Avoid giving the participant the control names. Record completion time, misclicks, requests for help, recovery success, frame skips and screen scaling.
+
+1. Open Orbit. Move the camera closer at one point while keeping the target still. Check the result from the top and side.
+2. Change the foreground silhouette and shadow, then undo only that edit.
+3. Find a movement by name. Apply it to the first scene, jump forward one motion key and save a workspace.
+4. Save two different versions. Recover the earlier one and export titles over transparency. Check the result over a contrasting background.
+5. Close and reopen the saved project. Compare the route and overlay settings with the original. Ask which parts of the experience caused uncertainty.
+
+Write down failed tasks as well as successful ones. Use anonymous participant codes and obtain permission before recording. No participant outcomes are included in the build.

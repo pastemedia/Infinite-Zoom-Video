@@ -161,6 +161,10 @@ double Route::progress(int i, double f) const {
     return qBound(0., u, 1.);
 }
 double Route::position(int i, double u) const {
+    check(i >= 0 && i < steps.size(), "Unknown scene position");
+    // A terminal shot has no outgoing interval. Its artwork is visible at the handoff.
+    if (i == ends.size())
+        return ends.empty() ? 0. : 1.;
     double lo = 0, hi = 1;
     for (int j = 0; j < 32; ++j) {
         double mid = (lo + hi) * .5;
@@ -197,7 +201,7 @@ CameraKey poseKey(const Step &s, double u) {
             qBound(0., channel(2, left.stops, right.stops, 2), 4.),
             qBound(-180., channel(3, left.angle, right.angle, 180), 180.)};
 }
-std::array<double, 3> Flight::sample(const Path &path, double u) {
+std::array<double, 3> Flight::sample(const Path &path, double u, double curve) {
     std::array<double, 3> a{}, b{};
     if (path.empty() || u <= 0 || u >= 1)
         return a;
@@ -213,9 +217,23 @@ std::array<double, 3> Flight::sample(const Path &path, double u) {
         a = next.value();
     }
     double t = qBound(0., (u * 1000 - lo) / (hi - lo), 1.);
-    t = t * t * (3 - 2 * t);
+    // Cubic Bezier handles follow adjacent secants in key time.
+    auto handle = [&](int key, int axis) {
+        if (!curve || key == 0 || key == 1000)
+            return 0.;
+        auto it = path.constFind(key), after = std::next(it);
+        int prev = it == path.begin() ? 0 : std::prev(it).key(),
+            end = after == path.end() ? 1000 : after.key();
+        return curve * (hi - lo) *
+               ((end == 1000 ? 0. : after.value()[axis]) - (prev ? std::prev(it).value()[axis] : 0.)) /
+               (end - prev) / 3.;
+    };
+    double v = 1 - t;
     for (int i = 0; i < 3; i++)
-        a[i] += (b[i] - a[i]) * t;
+        a[i] = qBound(-1.,
+                      a[i] + (b[i] - a[i]) * t * t * (3 - 2 * t) +
+                          3 * v * t * (v * handle(lo, i) - t * handle(hi, i)),
+                      1.);
     return a;
 }
 // Pinhole projection of parallel artwork planes. Camera travel is expressed
@@ -228,10 +246,13 @@ QTransform lens(const Step &s, QSize size, double u, double plane) {
     double a = std::pow(std::sin(3.141592653589793 * u), 2), orbit = .42 * v[Rig::Orbit] * a;
     double x = a * .18 * v[Rig::Truck] + std::sin(orbit), y = a * .18 * v[Rig::Crane];
     double z = a * .28 * v[Rig::Dolly] + 1 - std::cos(orbit);
-    auto eye = Flight::sample(s.flight.eye, u), aim = Flight::sample(s.flight.aim, u);
+    auto eye = s.flight.at(s.flight.eye, u), aim = s.flight.at(s.flight.aim, u);
     x += eye[0] * .15;
     y += eye[1] * .15;
     z += eye[2] * .16;
+    // Keep the eye clear of the nearest artwork and compensate focal length at the target.
+    z = qMin(z, .64);
+    double focal = s.flight.dollyZoom ? f * (1 - z / (1 + .15 * aim[2])) : f;
     double yaw = a * .24 * v[Rig::Yaw] - orbit, pitch = a * .24 * v[Rig::Pitch];
     double lock = s.flight.aim.empty() ? a * v[Rig::Track] : a;
     auto target = camera(s, size, u)
@@ -256,7 +277,7 @@ QTransform lens(const Step &s, QSize size, double u, double plane) {
         double rx = std::cos(yaw) * X - std::sin(yaw) * Z, rz = std::sin(yaw) * X + std::cos(yaw) * Z;
         double ry = std::cos(pitch) * Y - std::sin(pitch) * rz;
         double distance = qMax(.08, std::sin(pitch) * Y + std::cos(pitch) * rz);
-        dst << QPointF(w * .5 + f * rx / distance, h * .5 + f * ry / distance);
+        dst << QPointF(w * .5 + focal * rx / distance, h * .5 + focal * ry / distance);
     }
     QTransform result;
     if (!QTransform::quadToQuad(src, dst, result))

@@ -1,3 +1,10 @@
+# 6.0.0 • Orbit
+
+- Edit camera and target paths in four synchronized views, use target focus and dolly zoom, and compare all four motion channels.
+- Create up to nine depth planes, transform and bend individual overlays, or insert a perspective-aware intermediate scene.
+- Blend eligible layers with OpenGL and export ProRes 422, 8K ProRes or a transparent 4444 overlay pass.
+- Restore prior snapshots, benchmark previews, apply reusable motion recipes and open the illustrated handbook offline.
+
 # 5.0.0 • Spatial paths and effects
 
 - Author camera and target paths, move groups of keys, audition 59 motion presets and compare the result.

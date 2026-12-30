@@ -1,5 +1,6 @@
 #pragma once
 #include "core/automation.h"
+#include <QRandomGenerator>
 #ifdef __MINGW32__
 #define _stdcall __stdcall
 #define _Frees_ptr_opt_
@@ -109,7 +110,7 @@ inline QImage relativeDepth(const QImage &source, int category = 0) {
 
 // Fill the exposed background with the closest visible colors at reduced resolution.
 inline void depthRoute(Project &p, int index, const QImage &input, const QString &folder, int cutoff,
-                       QImage map = {}, bool remove = false, bool multi = false) {
+                       QImage map = {}, bool remove = false, int planes = 2) {
     if (map.isNull())
         map = relativeDepth(input);
     auto fg = input.convertToFormat(QImage::Format_ARGB32);
@@ -149,6 +150,56 @@ inline void depthRoute(Project &p, int index, const QImage &input, const QString
             mini.setPixel(j % w, j / w, mini.pixel(x, y));
         }
     }
+    // Refine the reflected seed by propagating coherent patch offsets through
+    // the hole. Candidate source pixels must always lie in observed artwork.
+    auto original = mini;
+    auto known = [&](int i) { return small.constScanLine(i / w)[i % w] < cutoff - 9; };
+    auto candidate = origin;
+    QRandomGenerator random(52);
+    for (int pass = 0; pass < 3; pass++) {
+        int step = pass % 2 ? -1 : 1;
+        for (int pos = 0; pos < queue.size(); pos++) {
+            int i = queue[step == 1 ? pos : queue.size() - 1 - pos];
+            if (known(i))
+                continue;
+            int best = candidate[i], score = INT_MAX;
+            auto tryPatch = [&](int c) {
+                if (c < 0 || c >= w * h || !known(c))
+                    return;
+                int diff = 0;
+                for (int dy = -2; dy <= 2; dy += 2)
+                    for (int dx = -2; dx <= 2; dx += 2) {
+                        if (!(dx || dy))
+                            continue;
+                        int a = i + dy * w + dx, b = c + dy * w + dx;
+                        if (a < 0 || a >= w * h || qAbs(a % w - i % w) > 2)
+                            continue;
+                        if (b < 0 || b >= w * h || qAbs(b % w - c % w) > 2 || !known(b)) {
+                            diff += 500;
+                            continue;
+                        }
+                        QRgb p1 = mini.pixel(a % w, a / w), p2 = original.pixel(b % w, b / w);
+                        diff += qAbs(qRed(p1) - qRed(p2)) + qAbs(qGreen(p1) - qGreen(p2)) +
+                                qAbs(qBlue(p1) - qBlue(p2));
+                        if (diff >= score)
+                            return;
+                    }
+                if (diff < score) {
+                    best = c;
+                    score = diff;
+                }
+            };
+            tryPatch(best);
+            for (int delta : {step, w * step})
+                if (i - delta >= 0 && i - delta < w * h)
+                    tryPatch(candidate[i - delta] + delta);
+            for (int radius : {64, 16, 4})
+                tryPatch(best + (random.bounded(radius * 2 + 1) - radius) * w +
+                         random.bounded(radius * 2 + 1) - radius);
+            candidate[i] = best;
+            mini.setPixel(i % w, i / w, original.pixel(best % w, best / w));
+        }
+    }
     auto fill = mini.scaled(bg.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
     for (int y = 0; y < bg.height(); ++y) {
         auto a = reinterpret_cast<QRgb *>(fg.scanLine(y)), b = reinterpret_cast<QRgb *>(bg.scanLine(y));
@@ -161,37 +212,37 @@ inline void depthRoute(Project &p, int index, const QImage &input, const QString
     }
     Scene layer;
     layer.file = folder + "/Background.png";
-    if (multi && !remove) {
-        // Split the selected subject at its median relative distance.
-        auto far = fg.copy();
-        QVector<int> bins(256);
-        int count = 0;
-        for (int y = 0; y < fg.height(); y++)
-            for (int x = 0; x < fg.width(); x++)
-                if (qAlpha(fg.pixel(x, y)) > 127) {
-                    bins[map.constScanLine(y)[x]]++;
-                    count++;
+    check(planes >= 2 && planes <= 9, "Use 2 to 9 depth planes");
+    check(bg.save(layer.file), "Cannot write background");
+    if (!remove) {
+        std::array<int, 256> hist{}, band{};
+        int total = 0;
+        for (int y = 0; y < fg.height(); ++y)
+            for (int x = 0; x < fg.width(); ++x)
+                if (qAlpha(fg.pixel(x, y)) >= 128) {
+                    hist[map.constScanLine(y)[x]]++;
+                    ++total;
                 }
-        int pivot = 0, n = 0;
-        while (pivot < 255 && (n += bins[pivot]) < count / 2)
-            pivot++;
-        for (int y = 0; y < fg.height(); y++) {
-            auto f = reinterpret_cast<QRgb *>(far.scanLine(y)),
-                 a = reinterpret_cast<QRgb *>(fg.scanLine(y));
-            for (int x = 0; x < fg.width(); x++) {
-                if (map.constScanLine(y)[x] >= pivot)
-                    f[x] = 0;
-                else
-                    a[x] = 0;
-            }
+        int base = 0;
+        for (int i = 0; i < 256; i++) {
+            band[i] = qMin(planes - 2, base * (planes - 1) / qMax(1, total));
+            base += hist[i];
         }
-        layer.overlays << folder + "/Middle.png";
-        check(far.save(layer.overlays.last()), "Cannot save midground");
+        for (int b = 0; b < planes - 1; b++) {
+            auto cut = fg.copy();
+            for (int y = 0; y < cut.height(); y++) {
+                auto pixels = reinterpret_cast<QRgb *>(cut.scanLine(y));
+                auto z = map.constScanLine(y);
+                for (int x = 0; x < cut.width(); x++)
+                    if (band[z[x]] != b)
+                        pixels[x] = 0;
+            }
+            layer.overlays << folder + QString("/Plane-%1.png").arg(b + 1);
+            check(cut.save(layer.overlays.last()), "Cannot write depth layer");
+            if (planes > 2)
+                p.endless.depth[b] = .3 + 1.35 * b / (planes - 2);
+        }
     }
-    if (!remove)
-        layer.overlays << folder + "/Foreground.png";
-    check(bg.save(layer.file) && (remove || fg.save(layer.overlays.last())),
-          "Cannot write depth layers");
     layer.hash = digest(layer.file);
     p.scenes.insert(layer.id, layer);
     auto route = p.steps();

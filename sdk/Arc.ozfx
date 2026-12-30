@@ -1,0 +1,7 @@
+{
+    "omegaRecipe": 1,
+    "operations": [
+        {"step": 0, "set": {"orbit": 0.23, "curve": 0.8, "dust": 0.15, "rays": 0.18}},
+        {"step": 1, "set": {"dolly": 0.42, "dollyZoom": true, "ramp": -0.28}}
+    ]
+}
