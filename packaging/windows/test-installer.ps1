@@ -28,7 +28,17 @@ try {
     $pair = Join-Path $install 'examples\Canal.ozm'
     $pairFile = Join-Path $pair 'project.json'
     $original = (Get-FileHash $pairFile).Hash
-    $match = (& $exe align --project $pair --step 1) | ConvertFrom-Json
+    # Wait explicitly for this Windows GUI-subsystem executable before parsing stdout.
+    $out = Join-Path $testDir 'align.json'
+    $err = Join-Path $testDir 'align-error.txt'
+    $probeProcess = Start-Process -FilePath $exe -ArgumentList "align --project `"$pair`" --step 1" `
+        -WorkingDirectory $testDir -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+    if (!$probeProcess.WaitForExit(60000)) { $probeProcess.Kill(); throw 'Alignment timeout' }
+    $probeProcess.WaitForExit()
+    $result = Get-Content -Raw $out
+    Write-Host "Alignment exit $($probeProcess.ExitCode) output $result"
+    if ($probeProcess.ExitCode -ne 0 -or !$result) { throw "Alignment failed $(Get-Content -Raw $err)" }
+    $match = $result | ConvertFrom-Json
     if (!$match.accepted -or [math]::Abs($match.x - 0.3) -gt 0.003 -or
         [math]::Abs($match.y - 0.2) -gt 0.003 -or [math]::Abs($match.scale - 0.4) -gt 0.003) {
         throw 'Incorrect Canal placement'
