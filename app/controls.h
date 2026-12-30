@@ -10,7 +10,9 @@
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -391,8 +393,11 @@ class PolygonPad final : public QWidget {
     }
 
   public:
+    using QWidget::QWidget;
     QPolygonF points;
     QImage source;
+    bool fixedVertices = false;
+    std::function<void(QColor)> sample;
     void paintEvent(QPaintEvent *) override {
         QPainter p(this);
         p.fillRect(rect(), QColor("#111923"));
@@ -414,16 +419,25 @@ class PolygonPad final : public QWidget {
     }
     void mousePressEvent(QMouseEvent *e) override {
         drag = -1;
+        if (sample) {
+            if (e->button() == Qt::LeftButton && area().contains(e->position()) && !source.isNull()) {
+                auto pt = unit(e->position());
+                sample(source.pixelColor(qMin(source.width() - 1, int(pt.x() * source.width())),
+                                         qMin(source.height() - 1, int(pt.y() * source.height()))));
+            }
+            return;
+        }
         for (int i = 0; i < points.size(); ++i)
             if (QLineF(screen(points[i]), e->position()).length() < 9) {
-                if (e->button() == Qt::RightButton)
-                    points.removeAt(i);
-                else
+                if (e->button() == Qt::RightButton) {
+                    if (!fixedVertices)
+                        points.removeAt(i);
+                } else
                     drag = i;
                 update();
                 return;
             }
-        if (e->button() != Qt::LeftButton || points.size() >= 64)
+        if (fixedVertices || e->button() != Qt::LeftButton || points.size() >= 64)
             return;
         drag = int(points.size());
         if (points.size() >= 3) {
@@ -452,9 +466,105 @@ class PolygonPad final : public QWidget {
     }
     void mouseReleaseEvent(QMouseEvent *) override { drag = -1; }
 };
+inline void presetLibrary(QWidget *parent, const std::function<VideoStyle()> &current,
+                          const std::function<void(const VideoStyle &)> &apply) {
+    QDialog dlg(parent);
+    dlg.setWindowTitle("Appearance library");
+    auto layout = new QVBoxLayout(&dlg);
+    layout->addWidget(new QLabel("Built-in looks and saved appearances on this computer"));
+    auto list = new QListWidget;
+    layout->addWidget(list);
+    auto status = new QLabel;
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    auto bar = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto add = bar->addButton("Save current…", QDialogButtonBox::ActionRole);
+    auto remove = bar->addButton("Remove", QDialogButtonBox::ActionRole);
+    auto use = bar->addButton("Apply", QDialogButtonBox::AcceptRole);
+    layout->addWidget(bar);
+    QSettings prefs(QSettings::IniFormat, QSettings::UserScope, "Omega", "InfiniteZoom");
+    prefs.beginGroup("AppearanceLibrary");
+    QMap<QString, VideoStyle> builtins;
+    VideoStyle warm;
+    warm.warmth = .35;
+    warm.saturation = 1.15;
+    warm.contrast = 1.1;
+    builtins.insert("Golden hour", warm);
+    VideoStyle mono;
+    mono.saturation = 0;
+    mono.contrast = 1.25;
+    builtins.insert("Silver print", mono);
+    VideoStyle iris;
+    iris.mask = "Ellipse";
+    iris.feather = .18;
+    builtins.insert("Soft oval", iris);
+    VideoStyle green;
+    green.keyColor = "#00ff00";
+    green.spill = .65;
+    builtins.insert("Green screen", green);
+    auto refresh = [&](QString select) {
+        list->clear();
+        list->addItems(builtins.keys());
+        list->addItems(prefs.childKeys());
+        auto found = list->findItems(select, Qt::MatchExactly);
+        list->setCurrentRow(found.empty() ? 0 : list->row(found.first()));
+    };
+    QObject::connect(list, &QListWidget::currentTextChanged, &dlg, [&](QString name) {
+        remove->setEnabled(!name.isEmpty() && !builtins.contains(name));
+        use->setEnabled(!name.isEmpty());
+        status->setText(builtins.contains(name) ? "Built-in preset" : "Local preset");
+    });
+    QObject::connect(add, &QPushButton::clicked, &dlg, [&] {
+        try {
+            auto look = current();
+            auto name = QInputDialog::getText(&dlg, "Save current appearance", "Preset name").trimmed();
+            if (name.isEmpty())
+                return;
+            check(name.size() <= 64 && !name.contains('/') && !name.contains(QChar(92)) &&
+                      name != "." && name != "..",
+                  "Choose a name up to 64 characters without slashes.");
+            check(list->findItems(name, Qt::MatchFixedString).empty(),
+                  "That name is in use. Choose another name.");
+            prefs.setValue(name, QJsonDocument(look.json()).toJson(QJsonDocument::Compact));
+            prefs.sync();
+            check(prefs.status() == QSettings::NoError, "Cannot save the local preset.");
+            refresh(name);
+        } catch (const std::exception &e) {
+            status->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    QObject::connect(remove, &QPushButton::clicked, &dlg, [&] {
+        auto name = list->currentItem()->text();
+        if (!builtins.contains(name) &&
+            QMessageBox::question(&dlg, "Remove preset", "Remove " + name + " from this library?") ==
+                QMessageBox::Yes) {
+            prefs.remove(name);
+            prefs.sync();
+            refresh({});
+        }
+    });
+    QObject::connect(bar, &QDialogButtonBox::accepted, &dlg, [&] {
+        try {
+            auto name = list->currentItem()->text();
+            auto look =
+                builtins.contains(name)
+                    ? builtins.value(name)
+                    : VideoStyle::parse(
+                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 13);
+            apply(look);
+            dlg.accept();
+        } catch (const std::exception &e) {
+            status->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    QObject::connect(bar, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    refresh({});
+    dlg.resize(475, 365);
+    dlg.exec();
+}
 inline void appearanceDialog(QWidget *parent, VideoStyle &style,
                              const std::function<QImage(VideoStyle)> &preview,
-                             const std::function<QImage(VideoStyle)> &source) {
+                             const std::function<QImage(VideoStyle, int)> &source) {
     QDialog d(parent);
     d.setWindowTitle("Video appearance");
     auto layout = new QVBoxLayout(&d);
@@ -496,6 +606,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     auto extras = new QFormLayout;
     side->addLayout(extras);
     QPolygonF polygon = style.polygon;
+    auto maskKeys = style.maskKeys;
     auto draw = new QPushButton("Draw polygon…");
     auto feather = number(style.feather * 100, 0, 50);
     extras->addRow(draw, feather);
@@ -517,12 +628,20 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         }
     });
     extras->addRow(key, color);
+    auto picker = new QPushButton("Eyedropper…");
+    auto spill = number(style.spill * 100, 0, 100);
+    spill->setSuffix("% spill suppression");
+    extras->addRow(picker, spill);
+    spill->setEnabled(key->isChecked());
+    QObject::connect(key, &QCheckBox::toggled, spill, &QWidget::setEnabled);
     auto tolerance = number(style.tolerance * 100, 0, 100);
     auto softness = number(style.softness * 100, 0, 100);
     extras->addRow("Key tolerance (%)", tolerance);
     extras->addRow("Key softness (%)", softness);
     auto load = new QPushButton("Load preset…"), save = new QPushButton("Save preset…");
     extras->addRow(load, save);
+    auto library = new QPushButton("Appearance library…");
+    extras->addRow(library);
     auto msg = new QLabel;
     msg->setWordWrap(true);
     layout->addWidget(msg);
@@ -538,11 +657,15 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         a.top = top->value() / 100;
         a.bottom = bottom->value() / 100;
         a.mask = mask->currentText();
-        if (a.mask == "Polygon")
+        if (a.mask == "Polygon") {
             a.polygon = polygon;
+            a.maskKeys = maskKeys;
+        }
         a.feather = feather->value() / 100;
         if (key->isChecked())
             a.keyColor = color->text();
+        if (key->isChecked())
+            a.spill = spill->value() / 100;
         a.tolerance = tolerance->value() / 100;
         a.softness = softness->value() / 100;
         a.blend = blend->currentText();
@@ -574,6 +697,8 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         saturation->setValue(a.saturation);
         gamma->setValue(a.gamma);
         polygon = a.polygon;
+        maskKeys = a.maskKeys;
+        spill->setValue(a.spill * 100);
         mask->setCurrentText(a.mask);
         blend->setCurrentText(a.blend);
         feather->setValue(a.feather * 100);
@@ -584,36 +709,143 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         view->setText("Preview the middle frame of this clip");
         msg->clear();
     };
+    QObject::connect(library, &QPushButton::clicked, &d, [&] { presetLibrary(&d, read, fill); });
+    auto sourceAt = [&](int percent) {
+        VideoStyle crop;
+        crop.left = left->value() / 100;
+        crop.right = right->value() / 100;
+        crop.top = top->value() / 100;
+        crop.bottom = bottom->value() / 100;
+        crop.validate();
+        return source(crop, percent);
+    };
+    QObject::connect(picker, &QPushButton::clicked, &d, [&] {
+        try {
+            QDialog sample(&d);
+            sample.setWindowTitle("Pick source color");
+            auto layout = new QVBoxLayout(&sample);
+            layout->addWidget(new QLabel("Click a color in the cropped midpoint before grading."));
+            auto pad = new PolygonPad(&sample);
+            pad->source = sourceAt(50);
+            pad->setFixedSize(
+                pad->source.size().scaled(680, 420, Qt::KeepAspectRatio).expandedTo({80, 80}) +
+                QSize(20, 20));
+            pad->setCursor(Qt::CrossCursor);
+            pad->sample = [&](QColor value) {
+                setColor(value.name());
+                key->setChecked(true);
+                sample.accept();
+            };
+            layout->addWidget(pad, 0, Qt::AlignCenter);
+            sample.exec();
+        } catch (const std::exception &e) {
+            msg->setText(QString::fromUtf8(e.what()));
+        }
+    });
     QObject::connect(draw, &QPushButton::clicked, &d, [&] {
         QDialog editor(&d);
         editor.setWindowTitle("Polygon mask");
         auto l = new QVBoxLayout(&editor);
-        l->addWidget(new QLabel(
-            "Click to add points. Drag to move. Right-click to remove. Click an edge to insert."));
-        auto pad = new PolygonPad;
-        pad->points = polygon;
-        try {
-            VideoStyle crop;
-            crop.left = left->value() / 100;
-            crop.right = right->value() / 100;
-            crop.top = top->value() / 100;
-            crop.bottom = bottom->value() / 100;
-            crop.validate();
-            pad->source = source(crop);
-        } catch (const std::exception &e) {
-            delete pad;
-            msg->setText(QString::fromUtf8(e.what()));
-            return;
-        }
-        pad->setFixedSize(
-            pad->source.size().scaled(620, 390, Qt::KeepAspectRatio).expandedTo({80, 80}) +
-            QSize(20, 20));
+        l->addWidget(new QLabel("Draw at 0%. Click edges to insert and right-click points to "
+                                "remove.\nAdd keys to animate. Drag matching points at each key."));
+        auto row = new QHBoxLayout;
+        l->addLayout(row);
+        auto poses = new QComboBox;
+        auto at = new QSpinBox;
+        at->setRange(1, 100);
+        at->setSuffix("%");
+        at->setValue(100);
+        auto add = new QPushButton("Add key");
+        auto drop = new QPushButton("Remove key");
+        row->addWidget(poses, 1);
+        row->addWidget(at);
+        row->addWidget(add);
+        row->addWidget(drop);
+        auto pad = new PolygonPad(&editor);
         l->addWidget(pad, 0, Qt::AlignCenter);
         auto error = new QLabel;
+        error->setWordWrap(true);
         l->addWidget(error);
         auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         l->addWidget(buttons);
         auto clear = buttons->addButton("Clear points", QDialogButtonBox::ActionRole);
+        int active = 0;
+        auto draft = maskKeys;
+        draft.insert(0, polygon);
+        auto display = [&](int t) {
+            auto frame = sourceAt(t);
+            active = t;
+            pad->points = draft.value(t);
+            pad->source = frame;
+            pad->setFixedSize(frame.size().scaled(620, 390, Qt::KeepAspectRatio).expandedTo({80, 80}) +
+                              QSize(20, 20));
+            pad->fixedVertices = draft.size() > 1;
+            clear->setEnabled(!pad->fixedVertices);
+            drop->setEnabled(t != 0);
+            add->setEnabled(draft.size() < 17);
+            QSignalBlocker block(poses);
+            poses->clear();
+            for (auto time : draft.keys())
+                poses->addItem(time ? QString("Key · %1%").arg(time) : QString("Start · 0%"), time);
+            poses->setCurrentIndex(poses->findData(t));
+            pad->update();
+            error->clear();
+        };
+        auto record = [&] {
+            VideoStyle test;
+            test.mask = "Polygon";
+            test.polygon = pad->points;
+            test.validate();
+            draft[active] = pad->points;
+        };
+        try {
+            display(0);
+        } catch (const std::exception &e) {
+            msg->setText(QString::fromUtf8(e.what()));
+            return;
+        }
+        QObject::connect(poses, &QComboBox::currentIndexChanged, &editor, [&] {
+            try {
+                record();
+                display(poses->currentData().toInt());
+            } catch (const std::exception &e) {
+                QSignalBlocker block(poses);
+                poses->setCurrentIndex(poses->findData(active));
+                error->setText(QString::fromUtf8(e.what()));
+            }
+        });
+        QObject::connect(add, &QPushButton::clicked, &editor, [&] {
+            try {
+                record();
+                int t = at->value();
+                check(!draft.contains(t), "A key already exists there.");
+                VideoStyle test;
+                test.polygon = draft.value(0);
+                test.maskKeys = draft;
+                test.maskKeys.remove(0);
+                draft.insert(t, test.polygonAt(t));
+                try {
+                    display(t);
+                } catch (...) {
+                    draft.remove(t);
+                    throw;
+                }
+            } catch (const std::exception &e) {
+                error->setText(QString::fromUtf8(e.what()));
+            }
+        });
+        QObject::connect(drop, &QPushButton::clicked, &editor, [&] {
+            int t = active;
+            if (!t)
+                return;
+            auto old = draft.take(t);
+            try {
+                display(0);
+            } catch (const std::exception &e) {
+                draft.insert(t, old);
+                error->setText(QString::fromUtf8(e.what()));
+            }
+        });
         QObject::connect(clear, &QPushButton::clicked, &editor, [&] {
             pad->points.clear();
             pad->update();
@@ -621,11 +853,15 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         QObject::connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
         QObject::connect(buttons, &QDialogButtonBox::accepted, &editor, [&] {
             try {
+                record();
                 VideoStyle test;
                 test.mask = "Polygon";
-                test.polygon = pad->points;
+                test.polygon = draft.value(0);
+                test.maskKeys = draft;
+                test.maskKeys.remove(0);
                 test.validate();
                 polygon = test.polygon;
+                maskKeys = test.maskKeys;
                 mask->setCurrentText("Polygon");
                 editor.accept();
             } catch (const std::exception &e) {
@@ -866,10 +1102,10 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
                 auto size = QSize(draft.w, draft.h).scaled(440, 248, Qt::KeepAspectRatio);
                 return ImagePipe::frame(draft, (v.first + v.last - 1) / 2, size, true);
             },
-            [&](VideoStyle crop) {
+            [&](VideoStyle crop, int percent) {
                 auto draft = buildDraft(crop);
                 auto clip = draft.clips[order->value() - 1];
-                clip.trim += (clip.last - clip.first - 1) / 2 / double(p.fps);
+                clip.trim += qRound((clip.last - clip.first - 1) * percent / 100.) / double(p.fps);
                 clip.last = clip.first + 1;
                 clip.scale = 1;
                 VideoReader reader;

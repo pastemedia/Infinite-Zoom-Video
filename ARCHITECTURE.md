@@ -128,3 +128,11 @@ The appearance object supports Polygon with 3–64 normalized coordinate pairs i
 An optional keyColor string uses #RRGGBB. Tolerance and softness each range from 0 to 1 and default to 0.18 and 0.08. These fields use lowercase names in JSON. The normalized Euclidean distance in decoded RGB controls alpha before grading. The key and feather multiply, and the graded image uses premultiplied alpha before blending.
 
 A local .ozlook preset is a JSON object containing omegaAppearance (integer 1) and appearance. Reads are limited to 64 KiB. The editor uses the same validation as a schema 12 project and writes atomically. Loaded settings are embedded in the clip.
+
+## Animated video masks and spill in 2.7
+
+Schema 13 adds optional appearance fields maskKeys and spill. The base polygon is the 0% pose. A nonempty maskKeys array contains up to 16 objects, each with a strictly increasing integer percent in 1–100 and points in the same format, count and vertex order as polygon. The editor and compositor interpolate corresponding normalized vertices linearly at the same clip time and hold after the last key. Stored poses are checked individually. Self-intersections between poses remain possible.
+
+Spill is in [0, 1] and requires a key color when nonzero. The renderer attenuates the component of graded chroma aligned with the key hue near the source RGB tolerance boundary. The matte remains unchanged. The eyedropper reads a cropped, scaled midpoint frame before grading.
+
+Version 2 .ozlook files use schema 13 appearance fields. Older features still save version 1. The read limit is 128 KiB. Named presets are stored per user in the AppearanceLibrary group of Omega/InfiniteZoom settings. Applying a preset copies its values into the clip.

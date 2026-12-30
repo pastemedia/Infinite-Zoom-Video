@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.6.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.6.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.7.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.7.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.6.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.7.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -36,13 +36,17 @@ Choose **Journey → Render exports with OpenGL** or pass `--gpu` to render or b
 
 Double-click a video strip and choose **Appearance**. Trim the source edges by percentage, rotate clockwise with positive degrees and choose an Ellipse, Rounded, Diamond or Polygon mask. Cropping recenters the retained pixels without stretching them. Leave at least 5% on each axis. The outline and resize handles follow the rotation.
 
-Choose **Draw polygon** to trace the cropped midpoint before rotation. Click to add points in order, drag to move, right-click to remove or click near an edge to insert. Use 3–64 points without crossing edges. Set **feather** to soften the mask inward by up to half its shorter dimension. With no shape selected, feathering follows the crop rectangle.
+Choose **Draw polygon** to trace the first cropped frame before rotation. Click to add points in order, drag to move, right-click to remove or click near an edge to insert. Use 3–64 points without crossing edges. Set **feather** to soften the mask inward by up to half its shorter dimension. With no shape selected, feathering follows the crop rectangle.
 
-Enable **Chroma key** and click the color swatch to pick the source color. Increase tolerance to remove a wider range of colors. Increase softness to smooth the transition. The key is sampled before color correction. Use **Preview midpoint** to check the composite.
+To animate a polygon, draw the starting shape at 0%, enter a time from 1% to 100% and choose **Add key**. Drag the points over the source frame at that time. Use the selector to revisit the start or any of up to 16 keys. Vertex counts stay fixed until all keys are removed. Each point travels in a straight line between keys. The last shape holds. Check the frames between poses for crossing edges.
 
-**Save preset** stores the current appearance in a local .ozlook file. Choose **Load preset** on another clip and confirm both dialogs to apply it. Presets include the polygon, crop, base angle, key, mask, blend and color controls. Footage, timing and motion stay with the project.
+Use **Eyedropper** to click a pixel in the cropped, ungraded midpoint. Alternatively enable **Chroma key** and use the swatch to choose a color. Increase tolerance to remove a wider range of colors. Increase softness to smooth the transition. Increase **spill suppression** to reduce residual key-colored fringes. This control affects color without changing transparency. Use **Preview midpoint** to check the composite.
 
-Choose Normal, Multiply, Screen, Overlay, Darken, Lighten or Difference to blend with the layers underneath. Adjust exposure in stops, warmth, contrast, saturation and gamma. **Preview midpoint** shows the current draft in the composition. Click it again after adjustments. **Reset** restores the appearance defaults. Choose **OK** and then **Save** to commit, or cancel to discard. These settings apply to the entire clip. The original file stays unchanged.
+Open **Appearance library** for Golden hour, Silver print, Soft oval and Green screen. **Save current** adds a named copy of the draft to this user’s local library. Select a preset and click **Apply** to bring it into Appearance. Confirm both dialogs to commit it. Removing a local preset leaves existing projects unchanged.
+
+**Save preset** stores the current appearance in a local .ozlook file. Choose **Load preset** on another clip and confirm both dialogs to apply it. Presets include polygon keys, spill suppression, crop, base angle, key, mask, blend and color controls. Footage, clip timing and transform keys stay with the project.
+
+Choose Normal, Multiply, Screen, Overlay, Darken, Lighten or Difference to blend with the layers underneath. Adjust exposure in stops, warmth, contrast, saturation and gamma. **Preview midpoint** shows the current draft in the composition. Click it again after adjustments. **Reset** restores the appearance defaults. Choose **OK** and then **Save** to commit, or cancel to discard. Color settings apply to the entire clip. The original file stays unchanged.
 
 Double-click a clip and choose **Edit motion**. Enter **Spin °** as the signed offset from the base angle at each key. A key at 100% with 360° spins once clockwise from the starting pose. Use −720° for two counterclockwise turns. Use Linear for constant speed. Each key accepts up to four turns either way. The layer’s center, fit and opacity set its starting pose. Choose **Add key** and enter a time from 1 to 100% of the clip. Set the new center, fit and opacity, then confirm with **OK** and **Save**. Keys sort by time. Choose the incoming curve on each row. Smooth eases both ends, Linear keeps constant speed, Ease in accelerates, Ease out slows down and Hold jumps on arrival. The last pose holds. Moving or trimming the clip retains the relative timing. Click a green diamond to select its pose. Drag it along the lane to retime it between its neighbours.
 
@@ -54,7 +58,7 @@ Choose **2×** through **16×** beside Timeline for finer editing. Scroll horizo
 
 Press **Ctrl+Shift+O** to browse thumbnails of up to 12 recent projects. Clear history removes the local list and leaves projects on disk.
 
-A single Cut clip or blur requires version 2.1 or later. Stacked clips and transition effects require 2.2. Video keyframes require 2.3. Curves other than Smooth require 2.4. Non-default video appearance settings require 2.5. Spin, polygon masks, feather and chroma key require 2.6. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
+A single Cut clip or blur requires version 2.1 or later. Stacked clips and transition effects require 2.2. Video keyframes require 2.3. Curves other than Smooth require 2.4. Non-default video appearance settings require 2.5. Spin, polygon masks, feather and chroma key require 2.6. Animated mask keys and spill suppression require 2.7. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
 
 ## Scene color
 

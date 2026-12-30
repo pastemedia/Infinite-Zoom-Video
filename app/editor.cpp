@@ -1011,6 +1011,7 @@ class Editor : public QMainWindow {
         canvas->media = size;
         canvas->appearance = v.style;
         canvas->appearance.rotation += pose.spin;
+        canvas->appearance.polygon = v.style.polygonAt(100. * (frame - v.first) / qMax(1, span));
         canvas->pose = pose;
         canvas->layer = i;
         canvas->setFocus();

@@ -173,6 +173,36 @@ with tempfile.TemporaryDirectory() as temp:
     assert restored['schemaVersion'] == 12
     assert restored['clips'][1]['motion'][0]['spin'] == 90
     assert restored['clips'][1]['appearance']['polygon'] == poly['polygon']
+    mask_key = dict(percent=80, points=[[.3,.2],[.8,.25],[.9,.8],[.5,.65]])
+    anim = dict(**poly, maskKeys=[mask_key])
+    save([styled(**anim)])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 13
+    for invalid in [dict(**poly, maskKeys=[mask_key, mask_key]),
+                    dict(**poly, maskKeys=[dict(mask_key, percent=0)]),
+                    dict(**poly, maskKeys=[dict(mask_key, points=mask_key['points'][:3])]),
+                    dict(**poly, maskKeys=[dict(mask_key, points=[[0,0],[1,1],[1,0],[0,1]])]),
+                    dict(spill=.4), dict(keyColor='#0000ff', spill=1.1)]:
+        save([styled(**invalid)])
+        run('validate', '--project', folder, code=2)
+    save([clips[0], styled(**anim)])
+    masks = sequence('animated-mask')
+    assert masks[0] == hard[0] and masks[10] != hard[10]
+    save([clips[0], styled(mask='Polygon', polygon=mask_key['points'])])
+    assert masks[-1] == sequence('held-mask')[-1]
+    color = dict(keyColor='#0000b0', tolerance=.1, softness=.1)
+    save([clips[0], styled(**color)])
+    fringe = sequence('fringe')
+    save([clips[0], styled(**color, spill=.9)])
+    assert sequence('suppressed')[10] != fringe[10]
+    save([clips[0], dict(turn, appearance=dict(**anim, **color, spill=.9))])
+    run('package', '--project', folder, '--out', root / 'matte.ozmp')
+    run('unpack', '--project', root / 'matte.ozmp', '--out', root / 'matte.ozm')
+    restored = json.loads(run('inspect', '--project', root / 'matte.ozm'))
+    assert restored['schemaVersion'] == 13
+    info = restored['clips'][1]['appearance']
+    assert info['maskKeys'] == [mask_key] and info['spill'] == .9
+    print('PASS: animated mask, endpoint hold, spill suppression and package')
     print('PASS: polygon, feather, source color key, animated rotation and package')
     print('PASS: rotation, crop, masks, blending, color, rotated handles and package')
     print('PASS: easing, posters, key dragging, canvas move and resize, undo')

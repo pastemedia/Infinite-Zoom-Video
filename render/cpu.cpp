@@ -632,6 +632,10 @@ static void prepareVideo(QImage &layer, const VideoStyle &style) {
     gradeImage(layer, style, layer.rect());
     auto mask = style.feather ? featherMask(style, layer.size()) : QImage{};
     QColor key(style.keyColor);
+    // Project chroma onto the chosen hue, leaving neutral pixels untouched.
+    double mean = (key.red() + key.green() + key.blue()) / 3.;
+    double kr = key.red() - mean, kg = key.green() - mean, kb = key.blue() - mean;
+    double norm = kr * kr + kg * kg + kb * kb;
     QImage result(layer.size(), QImage::Format_ARGB32_Premultiplied);
     check(!result.isNull(), "Cannot allocate keyed video");
     for (int y = 0; y < layer.height(); ++y) {
@@ -641,10 +645,22 @@ static void prepareVideo(QImage &layer, const VideoStyle &style) {
         auto alpha = mask.isNull() ? nullptr : mask.constScanLine(y);
         for (int x = 0; x < layer.width(); ++x) {
             int a = alpha ? alpha[x] : 255;
+            QRgb pixel = graded[x];
             if (key.isValid() && a) {
                 int r = qRed(raw[x]) - key.red(), g = qGreen(raw[x]) - key.green(),
                     b = qBlue(raw[x]) - key.blue();
                 double delta = std::sqrt((r * r + g * g + b * b) / (3. * 255 * 255)) - style.tolerance;
+                if (style.spill > 0 && norm > 1 && delta > 0) {
+                    double weight = style.spill * qBound(0., 1 - delta / (style.softness + .2), 1.);
+                    double amount =
+                        weight *
+                        qMax(0., (kr * qRed(pixel) + kg * qGreen(pixel) + kb * qBlue(pixel)) / norm);
+                    auto suppress = [&](int channel, double hue) {
+                        return qBound(0, qRound(channel - amount * hue), 255);
+                    };
+                    pixel = qRgb(suppress(qRed(pixel), kr), suppress(qGreen(pixel), kg),
+                                 suppress(qBlue(pixel), kb));
+                }
                 if (delta <= 0)
                     a = 0;
                 else if (delta < style.softness) {
@@ -652,7 +668,7 @@ static void prepareVideo(QImage &layer, const VideoStyle &style) {
                     a = qRound(a * u * u * (3 - 2 * u));
                 }
             }
-            dst[x] = qPremultiply(qRgba(qRed(graded[x]), qGreen(graded[x]), qBlue(graded[x]), a));
+            dst[x] = qPremultiply(qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), a));
         }
     }
     layer = result;
@@ -867,6 +883,7 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         painter.setOpacity(pose.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
         auto style = v.style;
         style.rotation += pose.spin;
+        style.polygon = style.polygonAt(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
         if (style != VideoStyle{}) {
             if (v.effect == "Zoom") {
                 auto c = box.center();

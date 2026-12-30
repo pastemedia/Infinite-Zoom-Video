@@ -350,6 +350,14 @@ int main(int argc, char **argv) {
         look.tolerance = .1;
         look.savePreset(preset);
         check(VideoStyle::loadPreset(preset) == look, "Appearance preset round trip");
+        look.maskKeys.insert(80, QPolygonF{{.3, .1}, {.9, .1}, {.6, .9}});
+        look.spill = .75;
+        check(qAbs(look.polygonAt(40)[0].x() - .2) < 1e-6 &&
+                  look.polygonAt(100) == look.maskKeys.last(),
+              "Mask interpolation and hold");
+        look.savePreset(preset);
+        check(VideoStyle::loadPreset(preset) == look, "Animated preset persistence");
+        fails([&] { VideoStyle::parse(look.json(), 12); });
         writeFile(preset, "{}");
         fails([&] { VideoStyle::loadPreset(preset); });
         VideoLayer turn;

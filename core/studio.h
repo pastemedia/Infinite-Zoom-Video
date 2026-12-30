@@ -51,6 +51,26 @@ struct VideoStyle {
     double exposure = 0, warmth = 0, gamma = 1, contrast = 1, saturation = 1;
     QString mask = "None", blend = "Normal";
     QPolygonF polygon{};
+    QMap<int, QPolygonF> maskKeys{};
+    double spill = 0;
+    bool animatedMaskOrSpill() const { return !maskKeys.empty() || spill != 0; }
+    QPolygonF polygonAt(double percent) const {
+        if (maskKeys.empty() || percent <= 0)
+            return polygon;
+        auto from = polygon;
+        int prior = 0;
+        for (auto it = maskKeys.cbegin(); it != maskKeys.cend(); ++it) {
+            if (percent <= it.key()) {
+                double t = (percent - prior) / (it.key() - prior);
+                for (int i = 0; i < from.size(); ++i)
+                    from[i] += (it.value()[i] - from[i]) * t;
+                return from;
+            }
+            prior = it.key();
+            from = it.value();
+        }
+        return from;
+    }
     double feather = 0, tolerance = .18, softness = .08;
     QString keyColor;
     bool advanced() const {
@@ -67,6 +87,18 @@ struct VideoStyle {
         return {"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Difference"};
     }
     void validate() const {
+        check(spill >= 0 && spill <= 1 && (spill == 0 || !keyColor.isEmpty()),
+              "Spill suppression requires a key color and strength from 0 to 100%");
+        check(maskKeys.size() <= 16 && (maskKeys.empty() || mask == "Polygon"),
+              "Use up to 16 polygon keys");
+        for (auto it = maskKeys.cbegin(); it != maskKeys.cend(); ++it) {
+            check(it.key() >= 1 && it.key() <= 100 && it.value().size() == polygon.size(),
+                  "Each mask key needs the original vertex count and time between 1 and 100%");
+            VideoStyle pose;
+            pose.mask = "Polygon";
+            pose.polygon = it.value();
+            pose.validate();
+        }
         check(feather >= 0 && feather <= .5 && tolerance >= 0 && tolerance <= 1 && softness >= 0 &&
                   softness <= 1,
               "Invalid feather or key settings");

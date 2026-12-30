@@ -1,3 +1,9 @@
+# 2.7.0 • Animated masks and appearance library
+
+- Animate matching polygon vertices over up to 16 keys with source frames at each pose.
+- Sample the key color from the footage and suppress residual color spill.
+- Apply four built-in looks and manage named local appearances. Share animated presets as .ozlook files.
+
 # 2.6.0 • Animated rotation and video masks
 
 - Animate signed turns with per-key easing.
