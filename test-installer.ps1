@@ -5,7 +5,7 @@ $msi = (Resolve-Path $Installer).Path
 $expected = ((Get-Content "$msi.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $msi).Hash -ne $expected) { throw 'MSI checksum failed' }
 $root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
-$install = Join-Path $root '2.4.0'
+$install = Join-Path $root '2.5.0'
 $exe = Join-Path $install 'omegazoom.exe'
 if (Test-Path $root) { throw 'Test requires a fresh user profile' }
 $testDir = Join-Path $env:TEMP ('Omega-' + [Guid]::NewGuid())
@@ -154,13 +154,14 @@ try {
     Invoke-Checked $exe 'render --project layers.ozm --preset png-sequence --out layered'
     if (@(Get-ChildItem "$testDir\layered" -Filter '*.png').Count -ne 24) { throw 'Video layer failed' }
     Write-Host 'PASS: video layer, portable package and 180-degree motion blur'
-    $autoProject.schemaVersion = 10
+    $autoProject.schemaVersion = 11
     $back = $autoProject.video
     $back.effect = 'Wipe'
     $back.transitionFrames = 4
     $front = @{
         uri='../test.webm'; sha256=(Get-FileHash "$testDir\test.webm").Hash.ToLowerInvariant()
         first=0; last=24; trim=0; x=0.75; y=0.25; scale=0.35; opacity=0.9; effect='Fade'; transitionFrames=5
+        appearance=@{rotation=-18;mask='Ellipse';blend='Screen';left=0.1;warmth=0.3;contrast=1.2}
         motion=@(@{percent=100;curve='Ease out';x=0.2;y=0.75;scale=0.5;opacity=0.6})
     }
     $autoProject.PSObject.Properties.Remove('video')
@@ -172,7 +173,7 @@ try {
     Invoke-Checked $exe 'multi.ozm --gallery-test recent.png'
     Invoke-Checked $exe 'render --project multi.ozm --preset png-sequence --out multi-frames'
     if (!(Test-Path "$testDir\recent.png") -or @(Get-ChildItem "$testDir\multi-frames" -Filter '*.png').Count -ne 24) { throw 'Layer verification failed' }
-    Write-Host 'PASS: stacked clips, drag, trim, undo, transitions, keyframe drag, easing, canvas move and resize, thumbnails, timeline zoom and project gallery'
+    Write-Host 'PASS: stacked clips, drag, trim, undo, transitions, keyframe drag, rotation, crop, mask, blend, grading, easing, canvas move and resize, thumbnails, timeline zoom and project gallery'
     $backup = Join-Path $testDir 'omegazoom.saved'
     Move-Item $exe $backup
     Invoke-Checked msiexec.exe "/fa `"$msi`" /qn /norestart"
@@ -185,20 +186,20 @@ if ((Test-Path $exe) -or (Test-Path $shortcut) -or !(Test-Path "$testDir\reopene
 }
 Write-Host 'PASS: install, file hashes, shortcut, GUI, package, export, repair, uninstall and user data'
 
-foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0') {
+foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0','2.4.0') {
     $previous = Join-Path (Split-Path $msi) "OmegaZoom-$old-Windows-x64.msi"
     if (Test-Path $previous) {
         $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
         if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
         Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
-        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0') { Join-Path $root $old } else { $root }
+        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0','2.4.0') { Join-Path $root $old } else { $root }
         $oldExe = Join-Path $oldRoot 'omegazoom.exe'
         Invoke-Checked $oldExe "validate --project `"$oldRoot\examples\Five.ozm`""
         Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade-$old.log`""
         try {
             if (Test-Path $oldExe) { throw "Old version still present" }
             $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
-            if ($ver -ne '2.4.0') { throw "Unexpected upgraded version $ver" }
+            if ($ver -ne '2.5.0') { throw "Unexpected upgraded version $ver" }
             foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
                 $hash, $file = $line -split '  ',2
                 if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
@@ -208,6 +209,6 @@ foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0'
             Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
         }
         if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
-        Write-Host "PASS: $old to 2.4.0 upgrade and project preservation"
+        Write-Host "PASS: $old to 2.5.0 upgrade and project preservation"
     }
 }
