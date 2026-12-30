@@ -1,6 +1,7 @@
 #include "app/framecache.h"
 #include "app/narration.h"
 #include "core/alignment.h"
+#include "core/automation.h"
 #include "core/studio.h"
 using namespace oz;
 static void fails(std::function<void()> f) {
@@ -236,11 +237,44 @@ static void cacheTests(const QTemporaryDir &d) {
     cache.clear();
     check(!cache.count(), "clear preview");
 }
+static void creationTests(const QTemporaryDir &d) {
+    std::atomic_bool cancel = false;
+    auto p = Project::read("examples/Canal.ozm");
+    p.w = 65;
+    p.h = 71;
+    QImage solid(p.w, p.h, QImage::Format_RGB32);
+    solid.fill(qRgb(34, 100, 139));
+    auto result = expandArtwork(solid, cancel);
+    for (int y = 0; y < p.h; y++)
+        for (int x = 0; x < p.w; x++)
+            check(result.pixel(x, y) == solid.pixel(x, y), "Border changed constant color");
+    auto original = p.json();
+    auto file = d.filePath("new artwork.png");
+    writeFile(file, "existing");
+    fails([&] { insertExpansion(p, 0, result, file); });
+    check(readFile(file) == "existing" && p.json() == original, "Expansion collision");
+    insertExpansion(p, 0, result, d.filePath("outer.png"));
+    check(p.steps().size() == 3 && p.steps()[0].r == .75 && p.routes["main"].size() == 2,
+          "Expanded route");
+    p.active = "main";
+    p.mode = "Loop";
+    p.steps()[1].keys.append({.5, .1, .1, .1, 5});
+    auto read = [&](int) { return solid; };
+    auto draft = planJourney(p, read, cancel);
+    check(draft.focused == 1 && draft.kept == 1 && draft.steps[0].transition == "Dissolve" &&
+              draft.steps[1].keys.size() == 1,
+          "Fallback and preserved closure");
+    check(addRoute(p, "Expanded", draft.steps) == "Expanded 2", "Unique route name");
+    cancel = true;
+    fails([&] { expandArtwork(solid, cancel); });
+    fails([&] { planJourney(p, read, cancel); });
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QTemporaryDir d;
         check(d.isValid(), "temp");
+        creationTests(d);
         cacheTests(d);
         perspectiveTests(d);
         alignmentTests();

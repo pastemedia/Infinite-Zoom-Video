@@ -47,3 +47,11 @@ The editor owns a 96 MiB least-recently-used cache of completed timeline images.
 The UI keeps one render request outstanding. When playback has no pending demand the worker may fill the next two timeline slots, wrapping only on repeating routes. Speculative images wait for the timeline clock. Adaptive resolution uses the project frame interval. Each renderer retains up to 16 parsed SVG renderers in its own thread. A separate 128 MiB raster cache remains per renderer.
 
 An optional QOpenGLWidget presents the preview using the same canvas drawing routine as the CPU path. Hardware support depends on the driver. OpenGL is excluded from offscreen tests and headless encoding. There is no project format change.
+
+## Creation and batch export
+
+Automatic journeys compare adjacent isolated scene renders at a 960-pixel long edge. If the crop matcher rejects a pair, a center-weighted local RGB gradient score selects a 32% portal. Protected transitions pass through unchanged. The new active route references existing scenes.
+
+Expansion renders one isolated scene into a centered 75% inset. For each direction a regularized linear predictor estimates the continuation of luminance gradients. A seeded nearest-neighbor search scores 64 candidate patches using a four-pixel overlap and adjacent strip continuity. The editor quilts the borders in 16-pixel strips and publishes a PNG under a new name. The inserted step leads back into the original scene. All operations use existing schema fields.
+
+A batch validates route and preset choices before creating a new directory. Each job uses the normal render pipeline and an immutable project snapshot with the corresponding route active. Numeric route IDs keep user-supplied names out of paths. An atomic JSON report records progress. The queue stops on errors and cooperative cancellation.

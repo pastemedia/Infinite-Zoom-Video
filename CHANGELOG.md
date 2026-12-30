@@ -1,3 +1,10 @@
+# 1.7.0 • Automatic journeys and batch export
+
+- Build an editable route from shared details and visual focus areas. Review the first frame and retain the original route.
+- Extend artwork with locally fitted gradients and texture patches. Save the result as a new outer scene.
+- Queue multiple profiles and routes, monitor job status and retain completed exports on interruption.
+- Added portable creation commands and Windows upgrade checks from 1.6.0.
+
 # 1.6.0 • Playback and preview
 
 - Added an optional OpenGL canvas for preview scaling and guides with CPU fallback.

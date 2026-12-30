@@ -1,6 +1,6 @@
 # V1 scope and remaining checks
 
-The 1.6.0 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, optional OpenGL canvas display, timeline caching, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
+The 1.7.0 installer is an unsigned release candidate for the still-image and SVG workflow. The implementation now includes automatic journeys, offline texture extension, batch export, camera keys, direct mask editing, a route map, project review, keyboard navigation, isolated preview workers, background import, adaptive preview, optional OpenGL canvas display, timeline caching, regional JPEG reads, cache limits and migration backups. See [usage](README.md) and [tests](TESTING.md).
 
 ## Qualification before production distribution
 

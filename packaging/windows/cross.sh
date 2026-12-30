@@ -12,6 +12,7 @@ rule cc
   depfile = \$out.d
 rule link
   command = \$cxx -s \$flags -o \$out \$in -L$win/lib -lQt6OpenGLWidgets -lQt6OpenGL -lQt6Widgets -lQt6Svg -lQt6Gui -lQt6Core -larchive -lwebp
+build build/win/automation.o: cc core/automation.cpp
 build build/win/alignment.o: cc core/alignment.cpp
 build build/win/project.o: cc core/project.cpp
 build build/win/camera.o: cc core/camera.cpp
@@ -21,8 +22,8 @@ build build/win/device.o: cc app/device.cpp
 build build/win/editor.o: cc app/editor.cpp
 build build/win/cli.o: cc app/cli.cpp
 build build/win/test.o: cc tests/core.cpp
-build build/win/omegazoom.exe: link build/win/editor.o build/win/cli.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/device.o build/win/alignment.o
+build build/win/omegazoom.exe: link build/win/editor.o build/win/cli.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/device.o build/win/alignment.o build/win/automation.o
   flags = -mwindows
-build build/win/zoomtests.exe: link build/win/test.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/device.o build/win/alignment.o
+build build/win/zoomtests.exe: link build/win/test.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/device.o build/win/alignment.o build/win/automation.o
 NINJA
 ninja -f build/win/build.ninja -j "${JOBS:-3}"

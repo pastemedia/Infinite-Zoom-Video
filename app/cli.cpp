@@ -1,4 +1,5 @@
 #include "core/alignment.h"
+#include "core/automation.h"
 #include "core/studio.h"
 #include "exportprofile.h"
 #include <csignal>
@@ -73,6 +74,67 @@ int cli(QStringList args) {
             info(p.json());
             return 0;
         }
+        if (cmd == "batch") {
+            auto presets = arg("presets", "1080p-mp4").split(',');
+            check(!presets.removeDuplicates(), "Duplicate batch preset");
+            QStringList routes =
+                args.contains("--all-routes") ? p.routes.keys() : QStringList{p.active};
+            QString output = arg("out");
+            check(!output.isEmpty(), "Choose a new batch directory");
+            QDir folder(QFileInfo(output).absoluteFilePath());
+            Arr jobs;
+            int number = 0;
+            for (const auto &name : routes) {
+                p.active = name;
+                Route verify(p);
+                ++number;
+                for (auto preset : presets) {
+                    auto profile = ExportProfile::resolve(preset, {p.w, p.h});
+                    auto file = QString("route-%1-%2").arg(number, 3, 10, QChar('0')).arg(preset) +
+                                profile.suffix;
+                    jobs.append(Obj{
+                        {"route", name}, {"preset", preset}, {"file", file}, {"status", "pending"}});
+                }
+            }
+            cancelled();
+            status = 6;
+            check(QDir().mkdir(folder.absolutePath()),
+                  "Batch requires a new folder under an existing directory");
+            QTemporaryDir snapshot;
+            check(snapshot.isValid(), "No scratch directory");
+            auto save = [&] { writeFile(folder.filePath("batch.json"), QJsonDocument(jobs).toJson()); };
+            save();
+            for (int j = 0; j < jobs.size(); ++j) {
+                cancelled();
+                auto job = jobs.at(j).toObject();
+                p.active = job["route"].toString();
+                p.save(snapshot.path());
+                job["status"] = "running";
+                jobs[j] = job;
+                save();
+                info({{"stage", "batch"},
+                      {"index", j + 1},
+                      {"jobs", int(jobs.size())},
+                      {"file", job["file"]}});
+                // Run the same renderer sequentially. Snapshot routes instead of
+                // interpolating user-entered route names into filenames or flags.
+                QStringList command = {args.first(), "render",
+                                       "--project",  snapshot.path(),
+                                       "--preset",   job["preset"].toString(),
+                                       "--out",      folder.filePath(job["file"].toString())};
+                if (!control.isEmpty())
+                    command << "--control" << control;
+                int code = cli(command);
+                status = 6;
+                job["status"] = code == 0 ? "complete" : code == 5 ? "cancelled" : "failed";
+                jobs[j] = job;
+                save();
+                if (code)
+                    return code;
+            }
+            info({{"stage", "complete"}, {"output", folder.absolutePath()}});
+            return 0;
+        }
         status = 3;
         Arr hashes, warnings;
         if (!p.audio.file.isEmpty()) {
@@ -97,6 +159,43 @@ int cli(QStringList args) {
 
             for (auto &l : s.overlays)
                 hashes << importAsset(l).hash;
+        }
+        if (cmd == "journey" || cmd == "expand") {
+            status = 2;
+            auto output = arg("out");
+            check(output.endsWith(".ozmp", Qt::CaseInsensitive) && !QFileInfo::exists(output),
+                  "Choose a new .ozmp package");
+            Renderer renderer;
+            std::atomic_bool cancel = false;
+            QTemporaryDir temp;
+            check(temp.isValid(), "No scratch directory");
+            auto image = [&](int i) {
+                cancelled();
+                auto one = isolatedScene(p, i);
+                QSize size(p.w, p.h);
+                if (cmd == "journey")
+                    size.scale(960, 960, Qt::KeepAspectRatio);
+                return renderer.frame(one, Route(one), 0, size);
+            };
+            Obj result;
+            if (cmd == "journey") {
+                auto draft = planJourney(p, image, cancel);
+                addRoute(p, "Automatic", draft.steps);
+                result = {{"aligned", draft.aligned}, {"focused", draft.focused}, {"kept", draft.kept}};
+            } else {
+                int index = arg("step", "1").toInt();
+                check(index > 0 && index <= p.steps().size(), "Choose a valid one-based step");
+                --index;
+                auto outer = expandArtwork(image(index), cancel);
+                insertExpansion(p, index, outer, temp.filePath("expansion.png"));
+            }
+            cancelled();
+            status = 6;
+            bundle(p, output);
+            result["output"] = output;
+            result["route"] = p.active;
+            info(result);
+            return 0;
         }
         if (cmd == "align") {
             status = 2;

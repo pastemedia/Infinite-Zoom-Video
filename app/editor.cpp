@@ -1,4 +1,5 @@
 #include "controls.h"
+#include "core/automation.h"
 #include "core/studio.h"
 #include "exportprofile.h"
 #include "framecache.h"
@@ -1247,6 +1248,203 @@ class Editor : public QMainWindow {
         });
         dialog.exec();
     }
+    QString batchLabel;
+    void generate(bool expand, QString shot = {}) {
+        if (row() < 0 || (!expand && steps().size() < 2)) {
+            note(expand ? "Select an image to expand." : "Import two or more scenes first.");
+            return;
+        }
+        stop();
+        auto progress = new QProgressDialog(expand ? "Learning border textures…"
+                                                   : "Finding shared details and framing centers…",
+                                            "Cancel", 0, 0, this);
+        progress->setWindowModality(Qt::WindowModal);
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        connect(progress, &QProgressDialog::canceled, this, [cancel] { *cancel = true; });
+        progress->show();
+        assets.start([this, p = project, index = row(), expand, progress, cancel, shot] {
+            JourneyDraft draft;
+            QImage outer, preview;
+            QString error;
+            try {
+                auto read = [&](int i) {
+                    QSize size(p.w, p.h);
+                    if (!expand)
+                        size.scale(960, 960, Qt::KeepAspectRatio);
+                    return ImagePipe::frame(isolatedScene(p, i), 0, size);
+                };
+                if (expand) {
+                    outer = expandArtwork(read(index), *cancel);
+                    preview = outer.scaled(620, 350, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                } else {
+                    draft = planJourney(p, read, *cancel, [&](int done) {
+                        QMetaObject::invokeMethod(
+                            progress,
+                            [progress, done] {
+                                progress->setLabelText(QString("Reviewed %1 transitions…").arg(done));
+                            },
+                            Qt::QueuedConnection);
+                    });
+                    auto test = p;
+                    addRoute(test, "Automatic", draft.steps);
+                    preview = ImagePipe::frame(test, 0,
+                                               QSize(p.w, p.h).scaled(620, 350, Qt::KeepAspectRatio));
+                }
+            } catch (const std::exception &e) {
+                error = QString::fromUtf8(e.what());
+            }
+            QMetaObject::invokeMethod(
+                this,
+                [this, p, index, expand, progress, cancel, shot, draft, outer, preview, error] {
+                    progress->hide();
+                    progress->deleteLater();
+                    if (*cancel || index != row() || p.json() != project.json())
+                        return;
+                    if (!error.isEmpty()) {
+                        note(error);
+                        return;
+                    }
+                    QDialog dialog(this);
+                    dialog.setWindowTitle(expand ? "Expand artwork" : "Automatic journey");
+                    auto layout = new QVBoxLayout(&dialog);
+                    auto heading = new QLabel(expand ? "EXPANDED FRAME   /   75% CENTER"
+                                                     : "NEW ROUTE   /   FIRST FRAME");
+                    heading->setObjectName("heading");
+                    layout->addWidget(heading);
+                    auto image = new QLabel;
+                    image->setAlignment(Qt::AlignCenter);
+                    image->setPixmap(QPixmap::fromImage(preview));
+                    layout->addWidget(image);
+                    auto details = new QLabel(
+                        expand
+                            ? "Save the synthesized border and center as a new PNG. The original scene "
+                              "follows it on a new route. Check the edges for repeated details."
+                            : QString("%1 aligned  ·  %2 detail-based dissolves  ·  %3 protected moves "
+                                      "retained\nScene order and project duration stay unchanged.")
+                                  .arg(draft.aligned)
+                                  .arg(draft.focused)
+                                  .arg(draft.kept));
+                    details->setWordWrap(true);
+                    details->setMinimumWidth(380);
+                    layout->addWidget(details);
+                    auto buttons =
+                        new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+                    buttons->button(QDialogButtonBox::Ok)
+                        ->setText(expand ? "Save PNG and add route" : "Add route");
+                    layout->addWidget(buttons);
+                    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+                    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+                    if (!shot.isEmpty())
+                        QTimer::singleShot(100, &dialog, [&] {
+                            if (!QFileInfo::exists(shot) && dialog.grab().save(shot))
+                                dialog.accept();
+                            else
+                                dialog.reject();
+                        });
+                    if (dialog.exec() != QDialog::Accepted)
+                        return;
+                    QString file;
+                    if (expand) {
+                        file = QFileDialog::getSaveFileName(this, "Save new artwork", "Expanded.png",
+                                                            "PNG (*.png)");
+                        if (file.isEmpty())
+                            return;
+                        if (!file.endsWith(".png", Qt::CaseInsensitive))
+                            file += ".png";
+                    }
+                    change(
+                        [&] {
+                            if (expand)
+                                insertExpansion(project, index, outer, file);
+                            else
+                                addRoute(project, "Automatic", draft.steps);
+                        },
+                        true, expand ? index : 0);
+                    if (p.active != project.active)
+                        note("New route added. Ctrl+Z restores the original journey.");
+                },
+                Qt::QueuedConnection);
+        });
+    }
+    void startExport(QStringList command) {
+        check(snapshot.isValid(), "No scratch directory");
+        project.save(snapshot.path());
+        controlPath = snapshot.filePath("action");
+        writeFile(controlPath, "run");
+        paused = false;
+        progress.clear();
+        batchLabel.clear();
+        command << "--project" << snapshot.path() << "--control" << controlPath;
+        worker.start(QCoreApplication::applicationFilePath(), command);
+        check(worker.waitForStarted(), "Cannot launch worker");
+        exportButton->setText("Cancel");
+        pauseButton->setText("Pause export");
+        pauseButton->show();
+        note("Validating sources…");
+    }
+    void batchExport() {
+        if (worker.state() != QProcess::NotRunning || steps().isEmpty()) {
+            note("Open a project and finish any active export first.");
+            return;
+        }
+        QDialog dialog(this);
+        dialog.setWindowTitle("Batch export");
+        auto layout = new QVBoxLayout(&dialog);
+        auto routes = new QCheckBox(QString("All %1 routes").arg(project.routes.size()));
+        routes->setEnabled(project.routes.size() > 1);
+        layout->addWidget(new QLabel("Active route  ·  " + project.active));
+        layout->addWidget(routes);
+        QList<QCheckBox *> options;
+        for (auto preset : ExportProfile::names()) {
+            auto option = new QCheckBox(preset);
+            option->setChecked(preset == "1080p-mp4");
+            options << option;
+            layout->addWidget(option);
+        }
+        auto estimate = new QLabel;
+        layout->addWidget(estimate);
+        auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        buttons->button(QDialogButtonBox::Ok)->setText("Choose destination…");
+        layout->addWidget(buttons);
+        QStringList selected;
+        auto update = [&] {
+            selected.clear();
+            qint64 peak = 0;
+            for (auto option : options)
+                if (option->isChecked()) {
+                    selected << option->text();
+                    auto size = ExportProfile::resolve(option->text(), {project.w, project.h}).size;
+                    peak = qMax(peak, qint64(size.width()) * size.height() * 4 * project.count());
+                }
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(!selected.empty());
+            estimate->setText(
+                QString("%1 outputs  ·  largest raw frame set %2 GiB\nAllow extra space for finished "
+                        "files and tiles.")
+                    .arg(selected.size() * (routes->isChecked() ? project.routes.size() : 1))
+                    .arg(peak / 1073741824., 0, 'f', 2));
+        };
+        for (auto option : options)
+            connect(option, &QCheckBox::toggled, &dialog, update);
+        connect(routes, &QCheckBox::toggled, &dialog, update);
+        update();
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        auto parent = QFileDialog::getExistingDirectory(this, "Choose parent folder for a new batch");
+        if (parent.isEmpty())
+            return;
+        auto folder = QDir(parent).filePath(
+            "Omega-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz"));
+        QStringList command = {"batch", "--out", folder, "--presets", selected.join(',')};
+        if (routes->isChecked())
+            command << "--all-routes";
+        guard([&] {
+            startExport(command);
+            batchFolder = folder;
+        });
+    }
+    QString batchFolder;
     void exportJob() {
         if (worker.state() != QProcess::NotRunning) {
             guard([&] {
@@ -1286,20 +1484,7 @@ class Editor : public QMainWindow {
                                           .arg(estimate.height())
                                           .arg(total / 1073741824., 0, 'f', 2)) != QMessageBox::Yes)
                 return;
-            check(snapshot.isValid(), "No scratch directory");
-            project.save(snapshot.path());
-            controlPath = snapshot.filePath("action");
-            writeFile(controlPath, "run");
-            paused = false;
-            progress.clear();
-            worker.start(QCoreApplication::applicationFilePath(),
-                         {"render", "--project", snapshot.path(), "--preset", preset, "--out", out,
-                          "--resume", "--control", controlPath});
-            check(worker.waitForStarted(), "Cannot launch worker");
-            exportButton->setText("Cancel");
-            pauseButton->setText("Pause export");
-            pauseButton->show();
-            note("Validating sources…");
+            startExport({"render", "--preset", preset, "--out", out, "--resume"});
         });
     }
     void closeEvent(QCloseEvent *e) override {
@@ -1350,6 +1535,31 @@ class Editor : public QMainWindow {
             return false;
         history(false);
         return project.json() == after;
+    }
+    bool generationSmoke(QString shot) {
+        QTemporaryDir tmp;
+        if (shot.isEmpty())
+            shot = tmp.filePath("review.png");
+        auto original = project.json();
+        generate(false, shot);
+        QEventLoop loop;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, &loop, [&] {
+            if (project.json() != original)
+                loop.quit();
+        });
+        poll.start(50);
+        QTimer::singleShot(15000, &loop, &QEventLoop::quit);
+        loop.exec(QEventLoop::ExcludeUserInputEvents);
+        if (!QFileInfo::exists(shot) || project.active != "Automatic" ||
+            qAbs(steps().first().x - .3) > .005)
+            return false;
+        auto generated = project.json();
+        history(true);
+        if (project.json() != original)
+            return false;
+        history(false);
+        return project.json() == generated;
     }
     bool previewSmoke(bool gpu, const QString &shot) {
         if (steps().size() < 2 || (!shot.isEmpty() && QFileInfo::exists(shot)))
@@ -1544,6 +1754,11 @@ class Editor : public QMainWindow {
         exportButton = button(top, "Export", [&] { exportJob(); }, "Ctrl+E");
         exportButton->setObjectName("accent");
         auto tools = menuBar()->addMenu("&Journey");
+        tools->addAction(
+            "Automatic journey…", this, [&] { generate(false); }, QKeySequence("Ctrl+Shift+J"));
+        tools->addAction("Expand artwork…", this, [&] { generate(true); });
+        tools->addAction("Batch export…", this, [&] { batchExport(); }, QKeySequence("Ctrl+Shift+E"));
+        tools->addSeparator();
         tools->addAction("Camera keyframes", this, [&] { inspectMove(); }, QKeySequence("Ctrl+K"));
         tools->addAction("Route map", this, [&] { graph(); }, QKeySequence("Ctrl+G"));
         tools->addAction("Check project quality", this, [&] { review(); }, QKeySequence("Ctrl+R"));
@@ -2030,24 +2245,35 @@ class Editor : public QMainWindow {
                 auto pos = progress.indexOf('\n');
                 auto o = QJsonDocument::fromJson(progress.left(pos)).object();
                 progress.remove(0, pos + 1);
-                if (o["stage"] == "paused")
+                if (o["stage"] == "batch") {
+                    batchLabel = QString("Batch %1/%2  ·  %3  ·  ")
+                                     .arg(o["index"].toInt())
+                                     .arg(o["jobs"].toInt())
+                                     .arg(o["file"].toString());
+                    pauseButton->show();
+                    note(batchLabel + "Validating…");
+                } else if (o["stage"] == "paused")
                     note("Checkpoint saved. Export paused.");
                 else if (o["stage"] == "encoding") {
                     pauseButton->hide();
-                    note("Encoding and checking video…");
+                    note(batchLabel + "Encoding and checking video…");
                 } else if (o.contains("frame"))
-                    note(QString("Rendering %1 / %2").arg(o["frame"].toInt()).arg(o["total"].toInt()));
+                    note(batchLabel +
+                         QString("Rendering %1 / %2").arg(o["frame"].toInt()).arg(o["total"].toInt()));
                 else
-                    note("Encoding and checking video…");
+                    note(batchLabel + "Encoding and checking video…");
             }
         });
         connect(&worker, &QProcess::finished, this, [&](int code, QProcess::ExitStatus st) {
             pauseButton->hide();
             exportButton->setText("Export");
             note(!code && st == QProcess::NormalExit
-                     ? "Export complete"
+                     ? (batchFolder.isEmpty() ? QString("Export complete")
+                                              : "Batch complete  ·  " + batchFolder)
                      : "Export interrupted. " +
-                           QString::fromUtf8(worker.readAllStandardError()).left(200));
+                           QString::fromUtf8(worker.readAllStandardError()).left(200) +
+                           (batchFolder.isEmpty() ? QString() : "  ·  " + batchFolder));
+            batchFolder.clear();
         });
         refresh();
         if (!file.isEmpty())
@@ -2058,7 +2284,8 @@ class Editor : public QMainWindow {
 } // namespace oz
 int main(int argc, char **argv) {
     if (argc > 1 &&
-        QStringList{"image-worker", "render", "align"}.contains(QString::fromLocal8Bit(argv[1]))) {
+        QStringList{"image-worker", "render", "align", "batch", "journey", "expand"}.contains(
+            QString::fromLocal8Bit(argv[1]))) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         QGuiApplication app(argc, argv);
         if (app.arguments().at(1) == "image-worker")
@@ -2107,6 +2334,9 @@ int main(int argc, char **argv) {
                          : 1);
         });
     }
+    if (app.arguments().value(2) == "--journey-test")
+        QTimer::singleShot(500, &editor,
+                           [&] { app.exit(editor.generationSmoke(app.arguments().value(3)) ? 0 : 1); });
     if (app.arguments().contains("--smoke-test")) {
         QTimer::singleShot(1800, &editor, [&] {
             auto canvas = editor.findChild<QListWidget *>();

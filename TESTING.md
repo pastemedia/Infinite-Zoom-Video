@@ -21,14 +21,14 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 1.6.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 1.7.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
 Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\1.6.0" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\1.7.0" Journey
 ```
 
 ## Narration monitoring
@@ -52,3 +52,7 @@ Core tests use a known nonrectangular projection and require corner residuals be
 Core tests cover cache eviction, size mismatch and replacement of a nested overlay. The playback test visits two full-resolution Canal frames, returns to the first using the cache, changes resolution, plays at least ten frames and checks that the project is unchanged. The Windows installer workflow repeats this test. The offscreen platform exercises the CPU fallback.
 
 With a graphical desktop and OpenGL driver, run `omegazoom examples/Canal.ozm --gl-test preview.png` using a fresh filename. This additionally requires a valid OpenGL surface and checks a rendered framebuffer before disabling acceleration. Check the driver separately before attributing results to hardware. Compare export PNGs with the previous build on the same platform. Sustained throughput still requires representative target machines.
+
+## Creation workflow
+
+Run `python tests/automation.py build/release/omegazoom` from the repository root. The test exercises portable journey and expansion outputs, non-overwrite behavior, a route with path separators, invalid profiles, MP4 and PNG for two routes, and cancellation of a paused batch. CTest includes the Canal journey dialog, undo and redo. Windows installer CI exercises package round trips and verifies 48 frames from two routes.

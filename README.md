@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.6.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.6.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.7.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.7.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.6.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-1.7.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -21,6 +21,18 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 7. **Ctrl+E** starts a separate worker. Use a fresh output filename for MP4 or WebM or a fresh directory name for PNG. Leave the scratch folder beside the output while exporting. Cancel preserves committed checkpoints. Reselect the same destination to resume a matching job.
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
+
+## Create a journey automatically
+
+1. Import artwork in journey order or open **Canal**. Choose **Journey → Automatic journey** (Ctrl+Shift+J). The editor searches for reliable nested crops and adds a feathered blend where it finds one. Otherwise it centers a dissolve on a region with strong local detail. Existing masks, perspective corners, color corrections and keyed moves protect their transitions.
+2. Review the first frame and the counts of aligned, focused and retained moves. Choose **Add route** to keep the result alongside the original. Duration, direction and scene order stay the same. Loop mode includes the closing transition.
+3. To add an outer scene, select the scene you want to enter and choose **Journey → Expand artwork**. Review the expanded frame and save it to a new PNG. The new route zooms from that image into the original scene. Keep the PNG with your project or package the project before moving it. Undo removes the route and keeps the PNG on disk.
+
+Expansion uses the selected scene's artwork, overlays and color grade at project resolution. It fits the artwork into the center 75% of each dimension and synthesizes the margins from local gradients and example patches. This offline technique works best for backgrounds and textures. It can repeat objects or break straight lines. Inspect the preview before saving.
+
+## Batch export
+
+Choose **Journey → Batch export** (Ctrl+Shift+E), check the desired profiles and optionally select all routes. Choose a parent directory. The editor creates a new timestamped folder and processes one output at a time. The progress display identifies the current job. Use the existing pause and cancel controls during rendering. The batch stops at the first failure or cancellation. Completed files stay in place. The batch.json report lists each route, profile, output and status. Resume an interrupted render individually using the same route, profile and output path.
 
 ## Preview performance
 
@@ -104,6 +116,9 @@ build/release/omegazoom examples/Journey.ozm
 
 ```sh
 omegazoom align --project examples/Canal.ozm --step 1
+omegazoom journey --project examples/Canal.ozm --out Automatic.ozmp
+omegazoom expand --project examples/Window.ozm --step 2 --out Expanded.ozmp
+omegazoom batch --project examples/Five.ozm --presets 720p-mp4,1080p-webm --all-routes --out deliveries
 omegazoom inspect --project examples/Journey.ozm --json
 omegazoom validate --project examples/InfiniteBook.ozm
 omegazoom render --project examples/Journey.ozm --preset 1080p-mp4 --out journey.mp4
