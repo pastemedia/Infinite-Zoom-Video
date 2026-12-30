@@ -91,12 +91,14 @@ Obj Project::json(QString root) const {
         sound["second"] =
             Obj{{"uri", ref(backing.file)}, {"sha256", backing.hash}, {"trim", backing.trim},
                 {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
-    Obj result{{"schemaVersion", shutter || !video.file.isEmpty() ? 7
-                                 : !backing.file.isEmpty()        ? 6
-                                 : graded                         ? 5
-                                 : animated                       ? 4
-                                 : extended                       ? 3
-                                                                  : 2},
+    bool layered = clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
+    Obj result{{"schemaVersion", layered                     ? 8
+                                 : shutter || !clips.empty() ? 7
+                                 : !backing.file.isEmpty()   ? 6
+                                 : graded                    ? 5
+                                 : animated                  ? 4
+                                 : extended                  ? 3
+                                                             : 2},
                {"captions", titles},
                {"audio", sound},
                {"id", id},
@@ -110,11 +112,20 @@ Obj Project::json(QString root) const {
                {"routes", rs}};
     if (shutter)
         result["shutter"] = shutter;
-    if (!video.file.isEmpty())
-        result["video"] =
-            Obj{{"uri", ref(video.file)}, {"sha256", video.hash}, {"first", video.first},
-                {"last", video.last},     {"trim", video.trim},   {"x", video.x},
-                {"y", video.y},           {"scale", video.scale}, {"opacity", video.opacity}};
+    Arr layers;
+    for (const auto &video : clips) {
+        Obj clip{{"uri", ref(video.file)}, {"sha256", video.hash}, {"first", video.first},
+                 {"last", video.last},     {"trim", video.trim},   {"x", video.x},
+                 {"y", video.y},           {"scale", video.scale}, {"opacity", video.opacity}};
+        if (layered) {
+            clip["effect"] = video.effect;
+            clip["transitionFrames"] = video.transitionFrames;
+            layers.append(clip);
+        } else
+            result["video"] = clip;
+    }
+    if (layered)
+        result["clips"] = layers;
     return result;
 }
 void Project::validate() const {
@@ -123,7 +134,14 @@ void Project::validate() const {
     check(!id.isEmpty() && w >= 64 && w <= 3840 && h >= 64 && h <= 3840 && w * h <= 8294400 &&
               (fps == 24 || fps == 25 || fps == 30) && seconds >= 1 && seconds <= 3600,
           "Invalid canvas or timing");
-    if (!video.file.isEmpty()) {
+    check(clips.size() <= VideoLayer::limit, "Use up to four video layers");
+    for (const auto &video : clips) {
+        check(VideoLayer::effects().contains(video.effect) &&
+                  (video.effect == "Cut"
+                       ? video.transitionFrames == 0
+                       : video.transitionFrames > 0 &&
+                             video.transitionFrames <= (qint64(video.last) - video.first) / 2),
+              "Transition must fit in half the clip");
         check((video.file.endsWith(".mp4", Qt::CaseInsensitive) ||
                video.file.endsWith(".webm", Qt::CaseInsensitive)) &&
                   video.first >= 0 && video.last > video.first && video.last <= count() &&
@@ -208,7 +226,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 7, "Unsupported project format");
+    check(schema >= 1 && schema <= 8, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -221,22 +239,28 @@ Project Project::parse(const Obj &o, QDir d) {
     p.h = o["height"].toInt();
     p.seconds = o["seconds"].toInt();
     p.fps = o["fps"].toInt();
-    if (o.contains("shutter") || o.contains("video")) {
-        check(schema == 7, "Video and motion blur require schema 7");
-        if (o.contains("shutter"))
-            p.shutter = o["shutter"].toInt(-1);
-        if (o.contains("video")) {
-            auto v = o["video"].toObject();
+    if (o.contains("shutter")) {
+        check(schema >= 7, "Motion blur requires schema 7 or newer");
+        p.shutter = o["shutter"].toInt(-1);
+    }
+    if (o.contains("video") || o.contains("clips")) {
+        const bool layered = o.contains("clips");
+        check(layered ? (schema == 8 && !o.contains("video") && o["clips"].isArray()) : schema == 7,
+              "Invalid video schema");
+        auto layers = layered ? o["clips"].toArray() : Arr{o["video"]};
+        check(!layers.isEmpty() && layers.size() <= VideoLayer::limit,
+              "Expected one to four video layers");
+        for (const auto &entry : layers) {
+            auto v = entry.toObject();
             check(!v["uri"].toString().isEmpty(), "Missing video path");
-            p.video = {QDir::cleanPath(d.absoluteFilePath(v["uri"].toString())),
-                       v["sha256"].toString(),
-                       v["first"].toInt(-1),
-                       v["last"].toInt(-1),
-                       v["trim"].toDouble(-1),
-                       v["x"].toDouble(-1),
-                       v["y"].toDouble(-1),
-                       v["scale"].toDouble(-1),
-                       v["opacity"].toDouble(-1)};
+            check(layered || (!v.contains("effect") && !v.contains("transitionFrames")),
+                  "Clip transitions require schema 8");
+            p.clips.append(VideoLayer{QDir::cleanPath(d.absoluteFilePath(v["uri"].toString())),
+                                      v["sha256"].toString(), v["first"].toInt(-1), v["last"].toInt(-1),
+                                      v["trim"].toDouble(-1), v["x"].toDouble(-1), v["y"].toDouble(-1),
+                                      v["scale"].toDouble(-1), v["opacity"].toDouble(-1),
+                                      layered ? v["effect"].toString() : QString("Cut"),
+                                      layered ? v["transitionFrames"].toInt(-1) : 0});
         }
     }
     for (auto title : o["captions"].toArray()) {

@@ -1,3 +1,10 @@
+# 2.2.0 • Layered video and project gallery
+
+- Stack four silent clips with independent timing, placement and entrance and exit effects.
+- Drop a file onto the timeline. Move or trim a clip and undo changes.
+- Browse recent projects with locally rendered thumbnails.
+- Reuse decoded frames on short reverse seeks in preview workers.
+
 # 2.1.0 • Video, motion blur and export rendering
 
 - Add a timed MP4 or WebM overlay with trim, size, position and opacity. Support portable packages.

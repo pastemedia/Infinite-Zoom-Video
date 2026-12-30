@@ -83,3 +83,9 @@ The image-worker-gl process owns its Qt context on its main thread. An OpenGL pa
 A nonzero shutter (90, 180 or 360 degrees) or video object selects schema 7. The video stores uri, sha256, first (inclusive), last (exclusive), source trim in seconds, normalized center x/y, fit scale (0.05–1) and opacity (0–1). Project timing governs video playback independently of the camera direction. The local FFmpeg process produces BGRA frames at project fps with no audio. It restarts after a backwards seek or change of source, resolution, trim, scale or duration. Decoding is limited to the placed interval. Source rotation tags are ignored.
 
 The shared renderer averages four subframe poses before adding video and captions. Proxy playback omits the temporal pass and invalidates the cache on pause. OpenGL exports probe the first frame through the isolated worker. The checkpoint identity includes the effective backend. Video encoding remains software-based.
+
+## Layered video in 2.2
+
+Schema 8 replaces schema 7's single video object with a clips array ordered back to front. Each of up to four entries retains the source URI, digest, first frame (inclusive), last frame (exclusive), trim in seconds, x, y, scale and opacity. Cut requires transitionFrames zero. Fade, Wipe, Zoom and Slide require a positive integer transitionFrames no greater than half the interval, applied at each end. The effect field holds the case-sensitive name. A single Cut clip still saves in schema 7.
+
+Each layer has its own reader. Preview workers retain up to 12 MiB of decoded frames per reader for short reverse seeks. Packages deduplicate identical video assets. Recent project paths live in local settings outside the manifest.

@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.1.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.1.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.2.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.2.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.1.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.2.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -26,13 +26,17 @@ Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift
 
 Use **F6** for Edit with both panels, **F7** for Arrange with a wider scene browser or **F8** for a large Preview with both side panels hidden. The workspace selector above the canvas switches between them. The ruler shows minutes and seconds.
 
-Open a journey and press **Ctrl+Shift+V** or choose **Video** on the track bar. Choose an upright H.264 MP4 or VP9 WebM up to 128 MiB and 4K. The project accepts one silent video overlay, up to 30 seconds long. Set its first frame, length in frames and source trim in seconds. Position its center as percentages of the canvas and adjust fit and opacity. A blue timeline strip marks the clip interval. The artwork moves behind it. Add audio separately with the WAV controls. Packaging includes the complete source clip, including any original sound and unused footage. Review the source before sharing.
+Open a journey and press **Ctrl+Shift+V** or choose **Video** on the track bar. Choose an upright H.264 MP4 or VP9 WebM up to 128 MiB and 4K. Add up to four silent overlays of up to 30 seconds each. Set its first frame, length in frames and source trim in seconds. Position its center as percentages of the canvas and adjust fit and opacity. You can also drop a video file onto the timeline. Drag the strip to move it or drag its edges to trim it. Moving the left edge also changes the source trim. Hold Shift to snap. Double-click the strip to edit settings. Use Video to change stacking order. Layer 1 sits behind the other clips.
 
-Choose **Blur 90°**, **180°** or **360°** for increasingly long camera exposures. Four samples are combined in linear light. Captions and the video overlay remain sharp. Use Full or pause on the timeline to inspect motion blur. Proxy playback skips it to favor smooth timing. Portal editing isolates the artwork. Scrub the timeline to see the composite.
+Choose Cut for immediate entry and exit. Fade, Slide, Wipe and Zoom play at both ends of a clip. Set their length in frames up to half the clip duration. The artwork moves behind it. Add audio separately with the WAV controls. Packaging includes the complete source clip, including any original sound and unused footage. Review the source before sharing.
+
+Choose **Blur 90°**, **180°** or **360°** for increasingly long camera exposures. Four samples are combined in linear light. Captions and video layers remain sharp. Use Full or pause on the timeline to inspect motion blur. Proxy playback skips it to favor smooth timing. Portal editing isolates the artwork. Scrub the timeline to see the composite.
 
 Choose **Journey → Render exports with OpenGL** or pass `--gpu` to render or batch. The isolated graphics worker rasterizes the artwork layers and returns full-size frames for checkpointing and software encoding. If the first frame fails the worker switches to CPU rendering. Later errors stop the job. Resume with the same renderer or use a new output path. A software graphics driver may be slower. This option is off by default.
 
-Video or blur requires version 2.1 or later. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
+Press **Ctrl+Shift+O** to browse thumbnails of up to 12 recent projects. Clear history removes the local list and leaves projects on disk.
+
+A single Cut clip or blur requires version 2.1 or later. Stacked clips and transition effects require 2.2. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
 
 ## Scene color
 

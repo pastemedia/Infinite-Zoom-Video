@@ -34,6 +34,7 @@ inline int serveImages(bool gpu = false) {
     QOffscreenSurface surface;
     std::unique_ptr<QOpenGLFramebufferObject> target;
     Renderer renderer;
+    renderer.cacheVideo = true;
     if (gpu) {
         if (!context.create())
             return 7;

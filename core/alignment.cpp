@@ -15,7 +15,7 @@ Project isolatedScene(const Project &source, int index) {
     p.captions.clear();
     p.audio = {};
     p.backing = {};
-    p.video = {};
+    p.clips.clear();
     p.shutter = 0;
     return p;
 }

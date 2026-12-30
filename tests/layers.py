@@ -1,0 +1,78 @@
+"""Check layer ordering, transitions, portable media, timeline and recent projects."""
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from video import fixture
+
+exe = Path(sys.argv[1]).resolve()
+
+
+def run(*args, code=0):
+    result = subprocess.run([exe, *args], capture_output=True, timeout=120)
+    assert result.returncode == code, (args, result.returncode, result.stderr[-500:])
+    return result.stdout
+
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp)
+    folder = root / 'layers.ozm'
+    manifest = folder / 'project.json'
+    clips = []
+    for color in ['red', 'blue']:
+        source = root / (color + '.mp4')
+        subprocess.run(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i',
+                        f'color=c={color}:s=192x108:r=24:d=2', '-c:v', 'libx264', source], check=True)
+        if not clips:
+            project = fixture(folder, source)
+            base = project.pop('video')
+            project.update(schemaVersion=8, shutter=0)
+        shutil.copyfile(source, folder / source.name)
+        clips.append(dict(base, uri=source.name, sha256=hashlib.sha256(source.read_bytes()).hexdigest(),
+                          first=0, last=24, effect='Cut', transitionFrames=0))
+
+
+    def save(items):
+        project['clips'] = items
+        manifest.write_text(json.dumps(project))
+
+
+    def sequence(label):
+        dest = root / label
+        run('render', '--project', folder, '--preset', 'png-sequence', '--out', dest)
+        return [p.read_bytes() for p in sorted(dest.glob('*.png'))]
+
+
+    save(clips)
+    run('validate', '--project', folder)
+    run(folder, '--layers-test', '-platform', 'offscreen')
+    run(folder, '--gallery-test', root / 'recent.png', '-platform', 'offscreen')
+    assert (root / 'recent.png').stat().st_size > 1024
+    blue = sequence('blue')
+    save(clips[::-1])
+    red = sequence('red')
+    assert len(blue) == len(red) == 24 and red[10] != blue[10]
+    edges = set()
+    for effect in ['Fade', 'Slide', 'Zoom', 'Wipe']:
+        save([clips[0], dict(clips[1], effect=effect, transitionFrames=5)])
+        frames = sequence(effect)
+        assert frames[10] == blue[10] and frames[1] != blue[1] and frames[-2] != blue[-2]
+        edges.add(frames[1])
+    assert len(edges) == 4
+    save(clips * 2)
+    package = root / 'four.ozmp'
+    restored = root / 'reopened.ozm'
+    run('package', '--project', folder, '--out', package)
+    run('unpack', '--project', package, '--out', restored)
+    assert len(list(restored.glob('*.mp4'))) == 2
+    assert len(json.loads(run('inspect', '--project', restored))['clips']) == 4
+    run('render', '--project', restored, '--preset', 'png-sequence', '--out', root / 'four')
+    for invalid in [clips * 3, [dict(base, effect='Fade', transitionFrames=50)],
+                    [dict(base, effect='Unknown', transitionFrames=2)]]:
+        save(invalid)
+        run('validate', '--project', folder, code=2)
+    print('PASS: order, four transitions, four layers, deduplication, file drop, trim, move, undo and gallery')

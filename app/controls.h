@@ -377,7 +377,7 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
     };
     return grid.exec() == QDialog::Accepted;
 }
-inline bool videoDialog(QWidget *parent, Project &p, int frame) {
+inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
     QDialog dialog(parent);
     dialog.setWindowTitle("Video layer");
     dialog.setMinimumWidth(410);
@@ -386,10 +386,12 @@ inline bool videoDialog(QWidget *parent, Project &p, int frame) {
                           "H.264 MP4 or VP9 WebM up to 128 MiB. Use the WAV tracks for sound.");
     tip->setWordWrap(true);
     form->addRow(tip);
-    auto v = p.video;
+    const bool adding = index < 0;
+    auto v = adding ? VideoLayer{} : p.clips.at(index);
     auto name = new QLabel(QFileInfo(v.file).fileName());
     auto choose = new QPushButton("Choose video…");
     auto remove = new QPushButton("Remove layer");
+    remove->setEnabled(!adding);
     form->addRow(choose, remove);
     form->addRow(name);
     auto start = new QSpinBox;
@@ -401,6 +403,10 @@ inline bool videoDialog(QWidget *parent, Project &p, int frame) {
     auto trim = number(v.trim, 0, 86400, 3);
     auto x = number(v.x * 100, 0, 100), y = number(v.y * 100, 0, 100);
     auto scale = number(v.scale * 100, 5, 100), opacity = number(v.opacity * 100, 0, 100);
+    auto order = new QSpinBox;
+    order->setRange(1, int(p.clips.size()) + int(adding));
+    order->setValue(adding ? order->maximum() : index + 1);
+    form->addRow("Layer (1 = back)", order);
     form->addRow("First frame", start);
     form->addRow("Duration (frames)", length);
     form->addRow("Source trim (seconds)", trim);
@@ -408,6 +414,21 @@ inline bool videoDialog(QWidget *parent, Project &p, int frame) {
     form->addRow("Center Y (%)", y);
     form->addRow("Fit inside canvas (%)", scale);
     form->addRow("Opacity (%)", opacity);
+    auto effect = new QComboBox;
+    effect->addItems(VideoLayer::effects());
+    effect->setCurrentText(v.effect);
+    auto duration = new QSpinBox;
+    duration->setRange(1, qMax(1, length->value() / 2));
+    duration->setValue(v.transitionFrames ? v.transitionFrames : qMax(1, p.fps / 4));
+    auto refresh = [&] {
+        duration->setMaximum(qMax(1, length->value() / 2));
+        duration->setEnabled(effect->currentIndex() != 0);
+    };
+    QObject::connect(length, &QSpinBox::valueChanged, &dialog, refresh);
+    QObject::connect(effect, &QComboBox::currentIndexChanged, &dialog, refresh);
+    refresh();
+    form->addRow("Entrance and exit", effect);
+    form->addRow("Frames per transition", duration);
     auto errors = new QLabel;
     errors->setWordWrap(true);
     form->addRow(errors);
@@ -427,7 +448,8 @@ inline bool videoDialog(QWidget *parent, Project &p, int frame) {
         }
     });
     QObject::connect(remove, &QPushButton::clicked, &dialog, [&] {
-        p.video = {};
+        if (!adding)
+            p.clips.removeAt(index);
         dialog.accept();
     });
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
@@ -448,8 +470,15 @@ inline bool videoDialog(QWidget *parent, Project &p, int frame) {
             v.scale = scale->value() / 100;
             v.opacity = opacity->value() / 100;
             v.hash = digest(v.file);
-            p.video = v;
-            p.validate();
+            v.effect = effect->currentText();
+            v.transitionFrames = effect->currentIndex() ? duration->value() : 0;
+            auto edited = p;
+            if (!adding)
+                edited.clips.removeAt(index);
+            edited.clips.insert(order->value() - 1, v);
+            edited.validate();
+            p = edited;
+            frame = v.first;
             dialog.accept();
         } catch (const std::exception &e) {
             errors->setText(QString::fromUtf8(e.what()));

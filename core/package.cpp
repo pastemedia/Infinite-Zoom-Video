@@ -53,12 +53,12 @@ void bundle(Project p, QString file) {
             add(name, readFile(track->file, 128 << 20));
             track->file = name;
         }
-    if (!p.video.file.isEmpty()) {
-        auto data = readFile(p.video.file, 128 << 20);
-        check(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() == p.video.hash,
+    for (auto &video : p.clips) {
+        auto data = readFile(video.file, 128 << 20);
+        check(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() == video.hash,
               "Video changed. Choose the clip again.");
-        p.video.file = p.video.hash + "." + QFileInfo(p.video.file).suffix().toLower();
-        add(p.video.file, data);
+        video.file = video.hash + "." + QFileInfo(video.file).suffix().toLower();
+        add(video.file, data);
     }
     auto json = QJsonDocument(p.json()).toJson(QJsonDocument::Compact);
     check(json.size() <= 16777216, "Project too large");
@@ -111,9 +111,8 @@ void unpack(QString file, QString dir) {
         if (!track->file.isEmpty())
             check(allowed.contains(track->file) && track->file.endsWith(".wav"),
                   "External audio reference");
-    if (!p.video.file.isEmpty())
-        check(allowed.contains(p.video.file) &&
-                  QFileInfo(p.video.file).completeBaseName() == p.video.hash,
+    for (auto &video : p.clips)
+        check(allowed.contains(video.file) && QFileInfo(video.file).completeBaseName() == video.hash,
               "External or mismatched video");
     check(QDir().rename(temp.path(), dir), "Cannot install project");
     temp.setAutoRemove(false);

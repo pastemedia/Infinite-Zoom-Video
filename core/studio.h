@@ -43,6 +43,11 @@ struct VideoLayer {
     QString file, hash;
     int first = 0, last = 1;
     double trim = 0, x = .5, y = .5, scale = .5, opacity = 1;
+    QString effect = "Cut";
+    int transitionFrames = 0;
+    static QStringList effects() { return {"Cut", "Fade", "Wipe", "Slide", "Zoom"}; }
+    static constexpr int limit = 4;
+    bool active(int frame) const { return frame >= first && frame < last; }
 };
 struct VideoInfo {
     QSize size;
@@ -64,7 +69,11 @@ struct Project {
     QMap<QString, Scene> scenes;
     QList<Caption> captions;
     Audio audio, backing;
-    VideoLayer video;
+    QList<VideoLayer> clips;
+    bool hasClip(int frame) const {
+        return std::any_of(clips.cbegin(), clips.cend(),
+                           [&](const auto &v) { return v.active(frame); });
+    }
     int shutter = 0;
     QMap<QString, QList<Step>> routes{{"main", {}}};
     QList<Step> &steps() { return routes[active]; }
@@ -117,6 +126,7 @@ void unpack(QString, QString);
 void paintCaptions(QPainter &, QSize, const QList<Caption> &, int fps, int frame);
 class VideoReader {
     QProcess decoder;
+    QCache<int, QImage> recent{12 * 1024};
     QImage current;
     QString key;
     int index = -1;
@@ -124,10 +134,10 @@ class VideoReader {
 
   public:
     ~VideoReader() { stop(); }
-    QImage read(const VideoLayer &, int fps, int n, QSize canvas);
+    QImage read(const VideoLayer &, int fps, int n, QSize canvas, bool rewind);
 };
 class Renderer {
-    VideoReader video;
+    std::array<VideoReader, VideoLayer::limit> readers;
     QImage artwork(const Project &, const Route &, double, QSize);
     struct Pyramid {
         QString path;
@@ -145,7 +155,7 @@ class Renderer {
   public:
     using Draw = std::function<void(QPainter &)>;
     std::function<QImage(QSize, const Draw &)> acceleratedLayer;
-    bool draftJpeg = false;
+    bool draftJpeg = false, cacheVideo = false;
     QImage frame(const Project &, const Route &, double, QSize);
     QImage thumb(QString, QSize);
 };

@@ -14,6 +14,8 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGraphicsScene>
@@ -27,6 +29,7 @@
 #include <QMainWindow>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QPlainTextEdit>
@@ -328,7 +331,44 @@ class Ribbon : public QWidget {
     QStringList labels;
     std::function<void(int)> seek;
     double pos = 0;
-    VideoLayer video;
+    QList<VideoLayer> clips;
+    bool videoDrag = false;
+    int videoTop = 53;
+    std::function<void(int, int, int, int)> moveClip;
+    std::function<void(int)> editClip;
+    std::function<void(QString, int)> addClip;
+    int lane(double y) const { return y < videoTop ? -1 : int(y - videoTop) / 20; }
+    static QString dropped(const QMimeData *data) {
+        auto urls = data->urls();
+        if (urls.size() != 1 || !urls.first().isLocalFile())
+            return {};
+        auto file = urls.first().toLocalFile();
+        return file.endsWith(".mp4", Qt::CaseInsensitive) || file.endsWith(".webm", Qt::CaseInsensitive)
+                   ? file
+                   : QString();
+    }
+    void dragEnterEvent(QDragEnterEvent *e) override {
+        if (!ends.isEmpty() && clips.size() < VideoLayer::limit && !dropped(e->mimeData()).isEmpty()) {
+            e->setDropAction(Qt::CopyAction);
+            e->accept();
+        }
+    }
+    void dropEvent(QDropEvent *e) override {
+        auto file = dropped(e->mimeData());
+        if (file.isEmpty() || !addClip || ends.empty() || clips.size() >= VideoLayer::limit)
+            return;
+        e->setDropAction(Qt::CopyAction);
+        e->accept();
+        addClip(file, qBound(0, qRound(e->position().x() * total / qMax(1, width())), total - 1));
+    }
+    void mouseDoubleClickEvent(QMouseEvent *e) override {
+        int i = lane(e->position().y());
+        if (i >= 0 && i < clips.size() && editClip) {
+            drag = -1;
+            videoDrag = false;
+            editClip(i);
+        }
+    }
     int fps = 30;
     QList<double> markers;
     QList<QPair<double, double>> titles;
@@ -337,12 +377,30 @@ class Ribbon : public QWidget {
     std::function<void(int, int, int)> retime;
     std::shared_ptr<const Narration> narration;
     Ribbon() {
+        setAcceptDrops(true);
         setFixedHeight(60);
         setAccessibleName("Route timing and media tracks");
-        setToolTip("Drag purple caption bars to move. Drag either end to trim. Hold Shift to snap to a "
+        setToolTip("Drop an MP4 or WebM here. Double-click a video lane to edit. Drag clips and "
+                   "captions to move. Drag either end to trim. Hold Shift to snap to a "
                    "scene boundary or playhead.");
     }
     void mousePressEvent(QMouseEvent *e) override {
+        videoDrag = false;
+        int i = lane(e->position().y());
+        if (e->button() == Qt::LeftButton && i >= 0 && i < clips.size()) {
+            const auto &v = clips[i];
+            double x = e->position().x(), a = double(v.first) * width() / total,
+                   b = double(v.last) * width() / total;
+            if (x >= a - 2 && x <= b + 2) {
+                drag = i;
+                videoDrag = true;
+                original = {double(v.first) / total, double(v.last) / total};
+                anchor = qRound(x);
+                double grip = qMin(7., (b - a) / 3);
+                handle = x <= a + grip ? -1 : x >= b - grip ? 1 : 0;
+                return;
+            }
+        }
         if (e->button() == Qt::LeftButton && e->position().y() >= 41 && e->position().y() <= 51) {
             double x = e->position().x();
             for (int i = int(titles.size()) - 1; i >= 0; --i) {
@@ -362,7 +420,7 @@ class Ribbon : public QWidget {
             seek(int(e->position().x()));
     }
     void mouseMoveEvent(QMouseEvent *e) override {
-        if (drag >= 0 && drag < titles.size()) {
+        if (drag >= 0 && drag < (videoDrag ? clips.size() : titles.size())) {
             int first = qRound(original.first * total), last = qRound(original.second * total);
             int delta = qRound((e->position().x() - anchor) * total / qMax(1, width()));
             if (e->modifiers() & Qt::ShiftModifier) {
@@ -386,7 +444,11 @@ class Ribbon : public QWidget {
                 first += delta;
                 last += delta;
             }
-            titles[drag] = {double(first) / total, double(last) / total};
+            if (videoDrag) {
+                clips[drag].first = first;
+                clips[drag].last = last;
+            } else
+                titles[drag] = {double(first) / total, double(last) / total};
             setToolTip(QString("Frames %1–%2").arg(first).arg(last - 1));
             update();
             return;
@@ -399,7 +461,14 @@ class Ribbon : public QWidget {
             return;
         int i = drag;
         drag = -1;
-        if (i < titles.size() && titles[i] != original && retime)
+        if (videoDrag) {
+            videoDrag = false;
+            if (i < clips.size() && moveClip) {
+                int first = clips[i].first, last = clips[i].last;
+                if (first != qRound(original.first * total) || last != qRound(original.second * total))
+                    moveClip(i, first, last, handle);
+            }
+        } else if (i < titles.size() && titles[i] != original && retime)
             retime(i, qRound(titles[i].first * total), qRound(titles[i].second * total));
         update();
     }
@@ -455,16 +524,30 @@ class Ribbon : public QWidget {
                 p.fillRect(int(width() * narration->second->start / narration->length), 52, 2, 38,
                            QColor("#ff9f80"));
         }
-        int bottom = narration ? 92 : 53;
-        if (!video.file.isEmpty()) {
+        int bottom = videoTop;
+        for (int i = 0; i < clips.size(); ++i) {
+            const auto &video = clips[i];
             p.fillRect(0, bottom, width(), 18, QColor("#111923"));
             QRect band(qRound(double(video.first) * width() / total), bottom,
                        qMax(1, qRound(double(video.last - video.first) * width() / total)), 18);
-            p.fillRect(band, QColor("#235e82"));
+            p.fillRect(band, QColor(videoDrag && drag == i ? "#bd763c"
+                                    : i % 2                ? "#415990"
+                                                           : "#235e82"));
+            if (band.width() > 12) {
+                int fade =
+                    qMin(band.width() / 2, qRound(double(video.transitionFrames) * width() / total));
+                p.fillRect(band.left(), bottom, fade, 18, QColor(255, 255, 255, 40));
+                p.fillRect(band.right() - fade + 1, bottom, fade, 18, QColor(255, 255, 255, 40));
+                for (int edge : {band.left() + 1, band.right() - 2})
+                    p.fillRect(edge, bottom + 3, 2, 12, QColor("#b6eaff"));
+            }
             p.setPen(QColor("#d5f0ff"));
-            p.drawText(band.adjusted(5, 0, -3, 0), Qt::AlignVCenter,
-                       fontMetrics().elidedText("VIDEO   " + QFileInfo(video.file).fileName(),
-                                                Qt::ElideMiddle, qMax(0, band.width() - 10)));
+            p.drawText(
+                band.adjusted(5, 0, -3, 0), Qt::AlignVCenter,
+                fontMetrics().elidedText(QString("V%1   %2   %3")
+                                             .arg(i + 1)
+                                             .arg(video.effect, QFileInfo(video.file).fileName()),
+                                         Qt::ElideMiddle, qMax(0, band.width() - 10)));
             bottom += 20;
         }
         p.setPen(QColor("#aab9ce"));
@@ -846,10 +929,11 @@ class Editor : public QMainWindow {
         ribbon->markers.clear();
         ribbon->drag = -1;
         ribbon->total = project.count();
-        ribbon->video = project.video;
+        ribbon->clips = project.clips;
+        ribbon->videoDrag = false;
         ribbon->fps = project.fps;
-        ribbon->setFixedHeight((project.audio.file.isEmpty() ? 53 : 92) +
-                               (project.video.file.isEmpty() ? 0 : 20) + 20);
+        ribbon->videoTop = project.audio.file.isEmpty() ? 53 : 92;
+        ribbon->setFixedHeight(ribbon->videoTop + int(project.clips.size()) * 20 + 20);
         ribbon->titles.clear();
         for (auto &c : project.captions)
             ribbon->titles.append(
@@ -988,7 +1072,7 @@ class Editor : public QMainWindow {
             frame = 0;
         }
         if (edit) {
-            p.video = {};
+            p.clips.clear();
             p.shutter = 0;
         }
         // Proxy playback prioritizes timing. A paused frame and Full always
@@ -1058,9 +1142,7 @@ class Editor : public QMainWindow {
                         request();
                         return;
                     }
-                    if (elapsed.isValid() && quality->currentIndex() == 0 &&
-                        (project.video.file.isEmpty() || frame < project.video.first ||
-                         frame >= project.video.last)) {
+                    if (elapsed.isValid() && quality->currentIndex() == 0 && !project.hasClip(frame)) {
                         const auto budget = 1000 / project.fps;
                         if (ms > budget * 1.25)
                             adaptiveSide = qMax(480, adaptiveSide - 160);
@@ -1077,6 +1159,130 @@ class Editor : public QMainWindow {
     bool discard() {
         return !dirty || QMessageBox::question(this, "Unsaved edits", "Discard unsaved edits?") ==
                              QMessageBox::Yes;
+    }
+    QSettings recent{QSettings::IniFormat, QSettings::UserScope, "Omega", "InfiniteZoom"};
+    void remember(QString file) {
+        if (QCoreApplication::arguments().value(2).endsWith("-test"))
+            return;
+        file = QFileInfo(file).absoluteFilePath();
+        auto paths = recent.value("projects").toStringList();
+        paths.removeAll(file);
+        paths.prepend(file);
+        recent.setValue("projects", paths.mid(0, 12));
+    }
+    bool gallery(QString shot = {}) {
+        stop();
+        const bool testing = !shot.isEmpty();
+        auto paths = recent.value("projects").toStringList().mid(0, 12);
+        if (testing) {
+            paths = {path};
+            for (auto demo : {"Window", "Canal", "InfiniteBook", "Journey", "Five"}) {
+                auto demoPath = QDir("examples").absoluteFilePath(QString(demo) + ".ozm");
+                if (QFileInfo::exists(demoPath))
+                    paths.append(demoPath);
+            }
+        }
+        QDialog dialog(this);
+        dialog.setWindowTitle("Recent projects");
+        dialog.resize(840, 540);
+        auto layout = new QVBoxLayout(&dialog);
+        auto title = new QLabel(paths.isEmpty() ? "Open a project to start your recent list."
+                                                : "RECENT PROJECTS");
+        title->setObjectName("heading");
+        layout->addWidget(title);
+        auto grid = new QListWidget;
+        grid->setViewMode(QListView::IconMode);
+        grid->setMovement(QListView::Static);
+        grid->setResizeMode(QListView::Adjust);
+        grid->setIconSize({238, 134});
+        grid->setGridSize({262, 184});
+        grid->setAccessibleName("Recent project thumbnails");
+        layout->addWidget(grid);
+        auto bar = new QHBoxLayout;
+        layout->addLayout(bar);
+        auto clear = new QPushButton("Clear history");
+        auto browse = new QPushButton("Browse…");
+        auto open = new QPushButton("Open selected");
+        open->setObjectName("accent");
+        clear->setEnabled(!paths.isEmpty());
+        open->setEnabled(!paths.isEmpty());
+        bar->addWidget(clear);
+        bar->addStretch();
+        bar->addWidget(browse);
+        bar->addWidget(open);
+        QString selected;
+        auto choose = [&] {
+            if (grid->currentRow() >= 0) {
+                selected = paths.at(grid->currentRow());
+                dialog.accept();
+            }
+        };
+        connect(grid, &QListWidget::itemActivated, &dialog, choose);
+        connect(open, &QPushButton::clicked, &dialog, choose);
+        connect(clear, &QPushButton::clicked, &dialog, [&] {
+            recent.remove("projects");
+            dialog.reject();
+        });
+        connect(browse, &QPushButton::clicked, &dialog, [&] {
+            selected = QFileDialog::getOpenFileName(&dialog, "Open project", {},
+                                                    "Project (project.json *.ozmp *.json)");
+            if (!selected.isEmpty())
+                dialog.accept();
+        });
+        auto captured = std::make_shared<bool>(false);
+        auto cancelled = std::make_shared<std::atomic_bool>(false);
+        QPointer<QListWidget> view(grid);
+        for (int i = 0; i < paths.size(); ++i) {
+            auto file = paths.at(i);
+            auto label = QFileInfo(file).fileName() == "project.json" ? QFileInfo(file).dir().dirName()
+                                                                      : QFileInfo(file).fileName();
+            auto item = new QListWidgetItem(label, grid);
+            item->setToolTip(file);
+            QPixmap blank(238, 134);
+            blank.fill(QColor("#273446"));
+            item->setIcon(blank);
+            assets.start([this, view, cancelled, i, file, testing, shot, captured] {
+                if (cancelled->load())
+                    return;
+                QImage image;
+                QString info;
+                try {
+                    auto p = Project::read(file);
+                    auto size = QSize(p.w, p.h).scaled(476, 268, Qt::KeepAspectRatio);
+                    int frame = p.clips.empty() ? 0 : p.clips.first().first;
+                    image = ImagePipe::frame(p, frame, size, true);
+                    info = QString("%1 × %2   •   %3 s").arg(p.w).arg(p.h).arg(p.seconds);
+                } catch (const std::exception &) {
+                    info = "Preview unavailable";
+                }
+                QMetaObject::invokeMethod(
+                    this,
+                    [view, cancelled, i, file, image, info, testing, shot, captured] {
+                        if (cancelled->load() || !view)
+                            return;
+                        auto item = view->item(i);
+                        if (!image.isNull())
+                            item->setIcon(QPixmap::fromImage(image));
+                        item->setToolTip(file + "\n" + info);
+                        if (testing && i + 1 == view->count()) {
+                            auto win = view->window();
+                            *captured =
+                                !image.isNull() && !QFileInfo::exists(shot) && win->grab().save(shot);
+                            win->close();
+                        }
+                    },
+                    Qt::QueuedConnection);
+            });
+        }
+        if (!paths.isEmpty())
+            grid->setCurrentRow(0);
+        if (testing)
+            QTimer::singleShot(30000, &dialog, &QDialog::reject);
+        int result = dialog.exec();
+        cancelled->store(true);
+        if (result == QDialog::Accepted && !selected.isEmpty())
+            load(selected);
+        return *captured;
     }
     void load(QString f) {
         if (f.isEmpty() || !discard())
@@ -1108,6 +1314,7 @@ class Editor : public QMainWindow {
             project = p;
             path = dir;
             dirty = recover;
+            remember(f);
             edit = true;
             undo.clear();
             redo.clear();
@@ -1130,6 +1337,7 @@ class Editor : public QMainWindow {
             path = dir;
             dirty = false;
             sync();
+            remember(dir);
             note("Saved " + dir);
         });
     }
@@ -1704,6 +1912,48 @@ class Editor : public QMainWindow {
         history(false);
         return project.json() == after;
     }
+    bool gallerySmoke(const QString &shot) { return !shot.isEmpty() && gallery(shot); }
+    bool layersSmoke() {
+        if (project.clips.size() != 2)
+            return false;
+        auto initial = project.json();
+        int w = ribbon->width();
+        auto drop = project.clips.first().file;
+        QMimeData data;
+        data.setUrls({QUrl::fromLocalFile(drop)});
+        QPoint where(w / 4, ribbon->videoTop + 8);
+        QDragEnterEvent enter(where, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(ribbon, &enter);
+        QDropEvent release(where, Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(ribbon, &release);
+        if (project.clips.size() != 3)
+            return false;
+        int start = project.clips.last().first;
+        auto drag = [&](double a, double b) {
+            auto send = [&](QEvent::Type type, double at, Qt::MouseButton button,
+                            Qt::MouseButtons buttons) {
+                QPointF point(at, ribbon->videoTop + 48);
+                QMouseEvent event(type, point, ribbon->mapToGlobal(point), button, buttons,
+                                  Qt::NoModifier);
+                QCoreApplication::sendEvent(ribbon, &event);
+            };
+            send(QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+            send(QEvent::MouseMove, b, Qt::NoButton, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
+        };
+        drag(.5 * w, .375 * w);
+        auto moved = project.clips.last();
+        if (moved.first >= start)
+            return false;
+        double left = moved.first * double(w) / project.count();
+        drag(left + 1, left + w * .1);
+        if (project.clips.last().trim <= 0)
+            return false;
+        history(true);
+        history(true);
+        history(true);
+        return project.json() == initial;
+    }
     bool motionSmoke(QString shot) {
         QTemporaryDir temp;
         if (shot.isEmpty())
@@ -1963,6 +2213,7 @@ class Editor : public QMainWindow {
                                                   "Project (project.json *.ozmp *.json)"));
             },
             "Ctrl+O");
+        button(top, "Recent", [this] { gallery(); }, "Ctrl+Shift+O");
         button(top, "Save", [&] { save(); }, "Ctrl+S");
         button(top, "Save as", [&] { save(true); }, "Ctrl+Shift+S");
         button(top, "Package", [&] {
@@ -2493,19 +2744,68 @@ class Editor : public QMainWindow {
         auto trackbar = new QHBoxLayout;
         layout->addLayout(trackbar);
         trackbar->addWidget(heading("  TRACKS   "));
+        ribbon->editClip = [this](int index) {
+            stop();
+            auto draft = project;
+            int frame = timeline->value();
+            if (videoDialog(this, draft, frame, index)) {
+                change([&] { project = draft; });
+                seek(frame);
+            }
+        };
+        ribbon->moveClip = [this](int i, int first, int last, int handle) {
+            stop();
+            change([&] {
+                auto &v = project.clips[i];
+                if (handle < 0)
+                    v.trim += (first - v.first) / double(project.fps);
+                v.first = first;
+                v.last = last;
+                if (handle) {
+                    auto meta = probeVideo(v.file);
+                    check(v.trim >= 0 &&
+                              v.trim + (last - first - 1) / double(project.fps) < meta.duration,
+                          "Trim exceeds the available footage.");
+                }
+                project.validate();
+            });
+            seek(project.clips[i].first);
+        };
+        ribbon->addClip = [this](QString file, int frame) {
+            stop();
+            change([&] {
+                auto meta = probeVideo(file);
+                VideoLayer v;
+                v.file = file;
+                v.hash = digest(file);
+                v.first = frame;
+                v.last = qMin(project.count(),
+                              frame + qBound(1, int(meta.duration * project.fps), 30 * project.fps));
+                project.clips.append(v);
+            });
+            seek(frame);
+        };
         button(
             trackbar, "Video…",
-            [&] {
+            [this] {
                 if (steps().empty()) {
                     note("Open a journey or import artwork first.");
                     return;
                 }
-                stop();
-                auto draft = project;
-                if (videoDialog(this, draft, timeline->value())) {
-                    change([&] { project = draft; });
-                    seek(project.video.file.isEmpty() ? timeline->value() : project.video.first);
+                if (project.clips.empty()) {
+                    ribbon->editClip(-1);
+                    return;
                 }
+                QMenu choices(this);
+                if (project.clips.size() < VideoLayer::limit)
+                    choices.addAction("Add video layer…", this, [this] { ribbon->editClip(-1); });
+                for (int i = 0; i < project.clips.size(); ++i) {
+                    auto &v = project.clips[i];
+                    choices.addAction(
+                        QString("Edit V%1   %2").arg(i + 1).arg(QFileInfo(v.file).fileName()), this,
+                        [this, i] { ribbon->editClip(i); });
+                }
+                choices.exec(ribbon->mapToGlobal(QPoint(0, 0)));
             },
             "Ctrl+Shift+V");
         blur->addItem("Blur off", 0);
@@ -2756,6 +3056,13 @@ int main(int argc, char **argv) {
                          : 1);
         });
     }
+    if (app.arguments().value(2) == "--layers-test" || app.arguments().value(2) == "--gallery-test")
+        QTimer::singleShot(500, &editor, [&] {
+            bool result = app.arguments().value(2) == "--layers-test"
+                              ? editor.layersSmoke()
+                              : editor.gallerySmoke(app.arguments().value(3));
+            app.exit(result ? 0 : 1);
+        });
     if (app.arguments().value(2) == "--motion-test")
         QTimer::singleShot(500, &editor,
                            [&] { app.exit(editor.motionSmoke(app.arguments().value(3)) ? 0 : 1); });

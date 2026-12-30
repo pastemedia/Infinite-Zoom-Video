@@ -46,17 +46,24 @@ void VideoReader::stop() {
         decoder.waitForFinished(3000);
     }
     decoder.close();
+    recent.clear();
     key.clear();
     index = -1;
     current = {};
 }
-QImage VideoReader::read(const VideoLayer &v, int fps, int n, QSize canvas) {
+QImage VideoReader::read(const VideoLayer &v, int fps, int n, QSize canvas, bool rewind) {
     QFileInfo src(v.file);
     auto id =
         QString::fromUtf8(QJsonDocument(Arr{v.file, v.hash, double(src.size()),
                                             double(src.lastModified().toMSecsSinceEpoch()), fps, v.trim,
                                             v.scale, v.last - v.first, canvas.width(), canvas.height()})
                               .toJson(QJsonDocument::Compact));
+    if (id == key && n <= index) {
+        if (n == index)
+            return current;
+        if (auto hit = recent.object(n))
+            return *hit;
+    }
     if (id != key || n < index) {
         stop();
         auto meta = probeVideo(v.file);
@@ -80,6 +87,12 @@ QImage VideoReader::read(const VideoLayer &v, int fps, int n, QSize canvas) {
     QElapsedTimer clock;
     clock.start();
     while (index < n) {
+        // Retain a short window for backwards scrubbing without restarting FFmpeg.
+        if (rewind && index >= 0 && current.sizeInBytes() <= 12 * 1024 * 1024) {
+            recent.insert(index, new QImage(current), int((current.sizeInBytes() + 1023) / 1024));
+            current = QImage(current.size(), QImage::Format_RGB32);
+            check(!current.isNull(), "Video buffer allocation failed");
+        }
         qint64 used = 0;
         while (used < current.sizeInBytes()) {
             auto bytes = decoder.read(reinterpret_cast<char *>(current.bits()) + used,

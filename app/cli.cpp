@@ -158,12 +158,12 @@ int cli(QStringList args) {
         }
         status = 3;
         Arr hashes, warnings;
-        if (!p.video.file.isEmpty()) {
-            auto meta = probeVideo(p.video.file);
-            check(p.video.trim + (p.video.last - p.video.first - 1) / double(p.fps) < meta.duration,
+        for (auto &video : p.clips) {
+            auto meta = probeVideo(video.file);
+            check(video.trim + (video.last - video.first - 1) / double(p.fps) < meta.duration,
                   "Video is shorter than the selected interval");
-            check(digest(p.video.file) == p.video.hash, "Video changed. Choose the clip again.");
-            hashes << p.video.hash;
+            check(digest(video.file) == video.hash, "Video changed. Choose the clip again.");
+            hashes << video.hash;
         }
         for (const auto &track : {p.audio, p.backing})
             if (!track.file.isEmpty()) {
@@ -403,9 +403,8 @@ int cli(QStringList args) {
         finishWrite();
         cancelled();
         int source = 0;
-        if (!p.video.file.isEmpty())
-            check(hashes.at(source++).toString() == digest(p.video.file),
-                  "Video changed during export");
+        for (auto &video : p.clips)
+            check(hashes.at(source++).toString() == digest(video.file), "Video changed during export");
         for (const auto &track : {p.audio, p.backing})
             if (!track.file.isEmpty())
                 check(hashes.at(source++).toString() == digest(track.file),

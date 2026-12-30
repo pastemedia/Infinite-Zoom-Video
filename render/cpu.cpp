@@ -737,14 +737,38 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
                     dst[x] = mix(dst[x], src[x], 1. / (i + 1));
         }
     }
-    const auto &v = pr.video;
-    if (!v.file.isEmpty() && frame >= v.first && frame < v.last && v.opacity > 0) {
-        auto layer = video.read(v, pr.fps, int(frame) - v.first, size);
+    for (int i = 0; i < pr.clips.size(); ++i) {
+        const auto &v = pr.clips[i];
+        if (!v.active(int(frame)) || v.opacity <= 0)
+            continue;
+        auto layer = readers.at(i).read(v, pr.fps, int(frame) - v.first, size, cacheVideo);
+        const auto ease = [](double t) {
+            t = qBound(0., t, 1.);
+            return t * t * (3 - 2 * t);
+        };
+        double enter = 1, leave = 1;
+        if (v.transitionFrames) {
+            enter = ease((frame - v.first + .5) / v.transitionFrames);
+            leave = ease((v.last - frame - .5) / v.transitionFrames);
+        }
+        double amount = enter * leave;
+        QRectF box(QPointF(), layer.size());
+        box.moveCenter({size.width() * v.x, size.height() * v.y});
         QPainter painter(&out);
-        painter.setOpacity(v.opacity);
-        painter.drawImage(QPoint(qRound(size.width() * v.x - layer.width() * .5),
-                                 qRound(size.height() * v.y - layer.height() * .5)),
-                          layer);
+        painter.setOpacity(v.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
+        if (v.effect == "Wipe")
+            painter.setClipRect(QRectF(box.left() + box.width() * (1 - leave), box.top(),
+                                       box.width() * amount, box.height()));
+        if (v.effect == "Slide")
+            box.translate((1 - enter) * (-box.right()) + (1 - leave) * (size.width() - box.left()), 0);
+        if (v.effect == "Zoom") {
+            auto center = box.center();
+            box.setSize(box.size() * (.65 + .35 * amount));
+            box.moveCenter(center);
+            painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            painter.drawImage(box, layer);
+        } else
+            painter.drawImage(box.topLeft().toPoint(), layer);
     }
     if (!pr.captions.empty()) {
         QPainter painter(&out);
