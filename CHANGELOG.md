@@ -1,3 +1,10 @@
+# 2.10.0 • Multiple video masks
+
+- Combine up to four masks per video layer using Add, Subtract and Intersect.
+- Animate, track, invert and feather each mask independently. Reorder additional masks or remove a mask.
+- Show the combined outline on the canvas and navigate keys from all masks.
+- Save the complete mask stack in projects, packages and appearance presets.
+
 # 2.9.0 • Rotation, scale and tracking recovery
 
 - Track uniform size changes and rotation alongside translation, with wider searches for sudden jumps.

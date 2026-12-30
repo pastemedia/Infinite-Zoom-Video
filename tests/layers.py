@@ -222,6 +222,38 @@ with tempfile.TemporaryDirectory() as temp:
     restored = json.loads(run('inspect', '--project', root / 'inverse.ozm'))
     info = restored['clips'][1]['appearance']
     assert restored['schemaVersion'] == 14 and info['inverted'] and info['featherKeys'] == [key]
+    part = dict(operation='Subtract', mask='Diamond')
+    save([styled(**poly, extraMasks=[part])])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 15
+    for invalid in [[], [part]*4, [dict(part, operation='Union')], [dict(part, mask='None')],
+                    [dict(part, extraMasks=[part])], [dict(part, featherKeys=[key, key])]]:
+        save([styled(**poly, extraMasks=invalid)])
+        run('validate', '--project', folder, code=2)
+    save([styled(extraMasks=[part])])
+    run('validate', '--project', folder, code=2)
+    # A small square overlaps the left half of the base rectangle.
+    base = dict(mask='Polygon', polygon=[[.35,.1],[.9,.1],[.9,.9],[.35,.9]])
+    square = dict(mask='Polygon', polygon=[[.1,.2],[.6,.2],[.6,.8],[.1,.8]])
+    def combined(label, parts):
+        save([clips[0], styled(**base, extraMasks=parts)])
+        return sequence(label)
+    add = dict(square, operation='Add')
+    subtract = dict(square, operation='Subtract')
+    union = combined('union', [add])
+    difference = combined('difference', [subtract])
+    overlap = combined('overlap', [dict(square, operation='Intersect')])
+    assert len({union[10], difference[10], overlap[10], red[10], blue[10]}) == 5
+    assert combined('restore', [subtract, add]) == union
+    assert combined('cut', [add, subtract]) == difference
+    stack = [dict(**anim, operation='Subtract', featherKeys=[key]), add, dict(part, operation='Intersect')]
+    combined_frames = combined('stack', stack)
+    assert combined_frames[0] != combined_frames[10] != combined_frames[-1]
+    run('package', '--project', folder, '--out', root / 'stack.ozmp')
+    run('unpack', '--project', root / 'stack.ozmp', '--out', root / 'stack.ozm')
+    restored = json.loads(run('inspect', '--project', root / 'stack.ozm'))
+    assert restored['schemaVersion'] == 15 and restored['clips'][1]['appearance']['extraMasks'] == stack
+    print('PASS: ordered mask operations, independent animation, schema 15 and package')
     print('PASS: inversion, animated feather, schema validation and package')
     print('PASS: animated mask, endpoint hold, spill suppression and package')
     print('PASS: polygon, feather, source color key, animated rotation and package')

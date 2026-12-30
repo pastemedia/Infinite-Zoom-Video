@@ -144,3 +144,9 @@ The tracker samples grayscale texture within the selected pose on a cropped prox
 The worker returns the prefix plus new poses within the original 16-key budget. Cancellation and errors discard the result. The editor confirms replacement of later poses and keeps all edits local until accepted. The result uses ordinary schema 13 polygon keys and requires no model or new runtime dependency.
 
 Schema 14 adds optional boolean inverted (true requires a mask) and featherKeys to clip appearance. A nonempty array holds up to 16 entries with strictly increasing integer percent values from 1 to 100 and feather values from 0 to 0.5. Interpolation starts at the base feather at 0% and holds after the last key. Inversion complements the shape within the cropped rectangle. These features select .ozlook version 3. Other styles retain the earlier format when possible.
+
+## Multiple masks in schema 15
+
+The original appearance fields define the base. An optional extraMasks array holds one to three additional masks in processing order. A stack requires an explicit shape on every mask. Each additional entry requires an operation (Add, Subtract or Intersect) and a mask shape. Optional polygon, maskKeys, inverted, feather and featherKeys follow schema 14 rules. Nested stacks and non-mask properties are rejected. The editor evaluates each mask at the same clip percentage with its own key data.
+
+Each shape produces a cropped alpha plane after inversion and inward feathering. For normalized accumulated coverage A and incoming coverage B, Add uses max(A,B), Subtract uses A × (1 − B) and Intersect uses min(A,B). Chroma key and clip opacity apply to the combined coverage. The canvas outline shows the corresponding hard geometry. Projects with no additional masks keep their prior schema selection. Stacked .ozlook presets use version 4. The reader accepts up to 512 KiB.

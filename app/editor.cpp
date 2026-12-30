@@ -233,7 +233,7 @@ class Canvas : public QWidget {
             p.save();
             p.setPen(QPen(QColor("#6fffd2"), 2));
             auto transform = appearance.transform(b.center());
-            p.drawPath(transform.map(appearance.shape(b)));
+            p.drawPath(transform.map(appearance.outline(b)));
             if (appearance.mask != "None") {
                 p.setPen(QPen(QColor("#6fffd2"), 1, Qt::DashLine));
                 p.drawPolygon(transform.map(QPolygonF(b)));
@@ -716,6 +716,12 @@ class Ribbon : public QWidget {
                 double x = (video.first + (video.last - video.first - 1) * t / 100.) * width() / total;
                 p.fillRect(QRectF(x - 1.5, bottom + y, 3, 5), color);
             };
+            for (const auto &m : video.style.extraMasks) {
+                for (int t : m.maskKeys.keys())
+                    marker(t, 1, QColor("#ff92df"));
+                for (int t : m.featherKeys.keys())
+                    marker(t, 7, QColor("#9dcaff"));
+            }
             for (int t : video.style.maskKeys.keys())
                 marker(t, 1, QColor("#ff92df"));
             for (int t : video.style.featherKeys.keys())
@@ -1019,7 +1025,7 @@ class Editor : public QMainWindow {
         canvas->media = size;
         canvas->appearance = v.style;
         canvas->appearance.rotation += pose.spin;
-        canvas->appearance.polygon = v.style.polygonAt(100. * (frame - v.first) / qMax(1, span));
+        canvas->appearance.evaluateMasks(100. * (frame - v.first) / qMax(1, span));
         canvas->pose = pose;
         canvas->layer = i;
         canvas->setFocus();
@@ -3316,6 +3322,12 @@ class Editor : public QMainWindow {
                 consider(100);
                 for (auto k : clip.motion)
                     consider(k.percent);
+                for (const auto &m : clip.style.extraMasks) {
+                    for (int t : m.maskKeys.keys())
+                        consider(t);
+                    for (int t : m.featherKeys.keys())
+                        consider(t);
+                }
                 for (int t : clip.style.maskKeys.keys())
                     consider(t);
                 for (int t : clip.style.featherKeys.keys())

@@ -599,6 +599,8 @@ static QImage featherMask(const VideoStyle &style, QSize size) {
         QPainter p(&mask);
         p.fillPath(style.shape(crop), Qt::white);
     }
+    if (!style.feather)
+        return mask;
     int w = size.width(), h = size.height(), stride = w + 2;
     QVector<quint16> distance(stride * (h + 2), 0);
     auto *d = distance.data();
@@ -624,13 +626,30 @@ static QImage featherMask(const VideoStyle &style, QSize size) {
     return mask;
 }
 static void prepareVideo(QImage &layer, const VideoStyle &style) {
-    if (!style.feather && style.keyColor.isEmpty()) {
+    if (!style.feather && style.keyColor.isEmpty() && style.extraMasks.empty()) {
         gradeImage(layer, style, layer.rect());
         return;
     }
     QImage original = layer;
     gradeImage(layer, style, layer.rect());
-    auto mask = style.feather ? featherMask(style, layer.size()) : QImage{};
+    auto mask =
+        style.feather || !style.extraMasks.empty() ? featherMask(style, layer.size()) : QImage{};
+    for (const auto &m : style.extraMasks) {
+        auto source = featherMask(style.component(m), layer.size());
+        for (int y = 0; y < mask.height(); ++y) {
+            auto dst = mask.scanLine(y);
+            auto src = source.constScanLine(y);
+            if (m.operation == "Add")
+                for (int x = 0; x < mask.width(); ++x)
+                    dst[x] = qMax(dst[x], src[x]);
+            else if (m.operation == "Subtract")
+                for (int x = 0; x < mask.width(); ++x)
+                    dst[x] = uchar((dst[x] * (255 - src[x]) + 127) / 255);
+            else
+                for (int x = 0; x < mask.width(); ++x)
+                    dst[x] = qMin(dst[x], src[x]);
+        }
+    }
     QColor key(style.keyColor);
     // Project chroma onto the chosen hue, leaving neutral pixels untouched.
     double mean = (key.red() + key.green() + key.blue()) / 3.;
@@ -690,7 +709,7 @@ static void compositeVideo(QPainter &p, const VideoStyle &style, QImage layer, Q
     if (effect == "Wipe")
         p.setClipRect(QRectF(box.left() + box.width() * (1 - leave), box.top(),
                              box.width() * enter * leave, box.height()));
-    if (style.mask != "None")
+    if (style.mask != "None" && style.extraMasks.empty())
         p.setClipPath(style.shape(box), Qt::IntersectClip);
     static const QMap<QString, QPainter::CompositionMode> modes{
         {"Multiply", QPainter::CompositionMode_Multiply},
@@ -883,8 +902,7 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         painter.setOpacity(pose.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
         auto style = v.style;
         style.rotation += pose.spin;
-        style.feather = style.featherAt(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
-        style.polygon = style.polygonAt(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
+        style.evaluateMasks(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
         if (style != VideoStyle{}) {
             if (v.effect == "Zoom") {
                 auto c = box.center();

@@ -435,6 +435,14 @@ int main(int argc, char **argv) {
         look.savePreset(preset);
         check(VideoStyle::loadPreset(preset) == look, "Preset v3 round trip");
         fails([&] { VideoStyle::parse(look.json(), 13); });
+        MaskData part = look;
+        part.operation = "Subtract";
+        look.extraMasks.append(part);
+        look.savePreset(preset);
+        check(VideoStyle::loadPreset(preset) == look, "Stack preset v4");
+        fails([&] { VideoStyle::parse(look.json(), 14); });
+        look.evaluateMasks(40);
+        check(look.extraMasks.first().polygon == look.polygon, "Pose time mismatch");
         writeFile(preset, "{}");
         fails([&] { VideoStyle::loadPreset(preset); });
         VideoLayer turn;

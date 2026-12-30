@@ -568,7 +568,7 @@ inline void presetLibrary(QWidget *parent, const std::function<VideoStyle()> &cu
                 builtins.contains(name)
                     ? builtins.value(name)
                     : VideoStyle::parse(
-                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 14);
+                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 15);
             apply(look);
             dlg.accept();
         } catch (const std::exception &e) {
@@ -709,7 +709,18 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     form->addRow("Crop right (%)", right);
     form->addRow("Crop top (%)", top);
     form->addRow("Crop bottom (%)", bottom);
-    form->addRow("Mask", mask);
+    auto selector = new QComboBox;
+    auto operation = new QComboBox;
+    operation->addItems(VideoStyle::operations());
+    auto addMask = new QPushButton("Add mask");
+    auto removeMask = new QPushButton("Remove");
+    auto earlier = new QPushButton("Earlier");
+    auto later = new QPushButton("Later");
+    form->addRow("Edit mask", selector);
+    form->addRow(addMask, removeMask);
+    form->addRow(earlier, later);
+    form->addRow("Combine", operation);
+    form->addRow("Shape", mask);
     form->addRow("Blend", blend);
     form->addRow("Exposure (EV)", exposure);
     form->addRow("Warmth", warmth);
@@ -775,6 +786,77 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Reset);
     auto update = bar->addButton("Preview midpoint", QDialogButtonBox::ActionRole);
     layout->addWidget(bar);
+    QList<MaskData> masks;
+    int activeMask = 0;
+    auto captureMask = [&] {
+        auto &m = masks[activeMask];
+        m.mask = mask->currentText();
+        m.operation = operation->currentText();
+        m.polygon = m.mask == "Polygon" ? polygon : QPolygonF{};
+        m.maskKeys = m.mask == "Polygon" ? maskKeys : QMap<int, QPolygonF>{};
+        m.inverted = invert->isChecked();
+        m.featherKeys = featherKeys;
+        m.feather = feather->value() / 100;
+    };
+    auto showMask = [&](int index) {
+        activeMask = index;
+        auto &m = masks[index];
+        QSignalBlocker block(selector);
+        selector->clear();
+        for (int i = 0; i < masks.size(); ++i)
+            selector->addItem(i ? QString("Mask %1").arg(i + 1) : QString("Base"));
+        selector->setCurrentIndex(index);
+        operation->setEnabled(index != 0);
+        operation->setCurrentText(m.operation);
+        addMask->setEnabled(masks.size() < 4);
+        removeMask->setEnabled(masks.size() > 1);
+        earlier->setEnabled(index > 1);
+        later->setEnabled(index > 0 && index + 1 < masks.size());
+        polygon = m.polygon;
+        maskKeys = m.maskKeys;
+        mask->setCurrentText(m.mask);
+        invert->setChecked(m.inverted);
+        featherKeys = m.featherKeys;
+        refreshFeather();
+        feather->setValue(m.feather * 100);
+        msg->clear();
+    };
+    auto loadMasks = [&](const VideoStyle &a) {
+        masks = a.extraMasks;
+        masks.prepend(a);
+        showMask(0);
+    };
+    loadMasks(style);
+    QObject::connect(selector, &QComboBox::currentIndexChanged, &d, [&](int index) {
+        captureMask();
+        showMask(index);
+    });
+    QObject::connect(addMask, &QPushButton::clicked, &d, [&] {
+        captureMask();
+        for (const auto &m : std::as_const(masks))
+            if (m.mask == "None") {
+                msg->setText("Choose a shape for each existing mask first.");
+                return;
+            }
+        MaskData m;
+        m.operation = "Subtract";
+        m.mask = "Polygon";
+        m.polygon = {{.5, .2}, {.8, .5}, {.5, .8}, {.2, .5}};
+        masks.append(m);
+        showMask(int(masks.size()) - 1);
+    });
+    QObject::connect(removeMask, &QPushButton::clicked, &d, [&] {
+        masks.removeAt(activeMask);
+        masks.first().operation = "Add";
+        showMask(qMin(activeMask, int(masks.size()) - 1));
+    });
+    auto moveMask = [&](int by) {
+        captureMask();
+        masks.swapItemsAt(activeMask, activeMask + by);
+        showMask(activeMask + by);
+    };
+    QObject::connect(earlier, &QPushButton::clicked, &d, [&] { moveMask(-1); });
+    QObject::connect(later, &QPushButton::clicked, &d, [&] { moveMask(1); });
     auto read = [&] {
         VideoStyle a;
         a.rotation = rotation->value();
@@ -782,14 +864,9 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         a.right = right->value() / 100;
         a.top = top->value() / 100;
         a.bottom = bottom->value() / 100;
-        a.mask = mask->currentText();
-        if (a.mask == "Polygon") {
-            a.polygon = polygon;
-            a.maskKeys = maskKeys;
-        }
-        a.inverted = invert->isChecked();
-        a.featherKeys = featherKeys;
-        a.feather = feather->value() / 100;
+        captureMask();
+        static_cast<MaskData &>(a) = masks.first();
+        a.extraMasks = masks.mid(1);
         if (key->isChecked())
             a.keyColor = color->text();
         if (key->isChecked())
@@ -824,15 +901,9 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         contrast->setValue(a.contrast);
         saturation->setValue(a.saturation);
         gamma->setValue(a.gamma);
-        polygon = a.polygon;
-        maskKeys = a.maskKeys;
+        loadMasks(a);
         spill->setValue(a.spill * 100);
-        mask->setCurrentText(a.mask);
         blend->setCurrentText(a.blend);
-        invert->setChecked(a.inverted);
-        featherKeys = a.featherKeys;
-        refreshFeather();
-        feather->setValue(a.feather * 100);
         tolerance->setValue(a.tolerance * 100);
         softness->setValue(a.softness * 100);
         setColor(a.keyColor.isEmpty() ? "#00ff00" : a.keyColor);

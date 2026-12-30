@@ -46,15 +46,54 @@ struct VideoKey {
     QString curve = "Smooth";
     double spin = 0;
 };
-struct VideoStyle {
-    double rotation = 0, left = 0, top = 0, right = 0, bottom = 0;
-    double exposure = 0, warmth = 0, gamma = 1, contrast = 1, saturation = 1;
-    QString mask = "None", blend = "Normal";
+struct MaskData {
+    QString operation = "Add", mask = "None";
+    double feather = 0;
     QPolygonF polygon{};
     QMap<int, QPolygonF> maskKeys{};
-    double spill = 0;
     bool inverted = false;
     QMap<int, double> featherKeys{};
+    bool operator==(const MaskData &) const = default;
+    static QStringList operations() { return {"Add", "Subtract", "Intersect"}; }
+};
+struct VideoStyle : MaskData {
+    QList<MaskData> extraMasks{};
+    VideoStyle component(const MaskData &m) const {
+        VideoStyle a;
+        static_cast<MaskData &>(a) = m;
+        a.operation = "Add";
+        a.left = left;
+        a.right = right;
+        a.top = top;
+        a.bottom = bottom;
+        return a;
+    }
+    void evaluateMasks(double time) {
+        feather = featherAt(time);
+        polygon = polygonAt(time);
+        for (auto &m : extraMasks) {
+            auto a = component(m);
+            m.feather = a.featherAt(time);
+            m.polygon = a.polygonAt(time);
+        }
+    }
+    QPainterPath outline(QRectF box) const {
+        auto path = shape(box);
+        for (const auto &m : extraMasks) {
+            auto next = component(m).shape(box);
+            if (m.operation == "Add")
+                path = path.united(next);
+            else if (m.operation == "Subtract")
+                path = path.subtracted(next);
+            else
+                path = path.intersected(next);
+        }
+        return path;
+    }
+    double rotation = 0, left = 0, top = 0, right = 0, bottom = 0;
+    double exposure = 0, warmth = 0, gamma = 1, contrast = 1, saturation = 1;
+    QString blend = "Normal";
+    double spill = 0;
     double featherAt(double percent) const {
         int prior = 0;
         double prev = feather;
@@ -85,7 +124,7 @@ struct VideoStyle {
         }
         return from;
     }
-    double feather = 0, tolerance = .18, softness = .08;
+    double tolerance = .18, softness = .08;
     QString keyColor;
     bool advanced() const {
         return !polygon.empty() || feather != 0 || !keyColor.isEmpty() || tolerance != .18 ||
@@ -101,6 +140,13 @@ struct VideoStyle {
         return {"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Difference"};
     }
     void validate() const {
+        check(operation == "Add" && extraMasks.size() <= 3 && (extraMasks.empty() || mask != "None"),
+              "Choose a base shape and use up to four masks.");
+        for (const auto &m : extraMasks) {
+            check(operations().contains(m.operation) && m.mask != "None",
+                  "Invalid mask operation or shape");
+            component(m).validate();
+        }
         check(!inverted || mask != "None", "Choose a mask before inverting it");
         check(featherKeys.size() <= 16, "Use up to 16 feather keys");
         for (auto it = featherKeys.cbegin(); it != featherKeys.cend(); ++it)

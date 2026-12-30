@@ -21,14 +21,14 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.9.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.10.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
 Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.9.0" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.10.0" Journey
 ```
 
 ## Narration monitoring
@@ -104,3 +104,7 @@ With FFmpeg, FFprobe and libvpx-vp9 installed, Linux core tests track a pattern 
 In Draw polygon, track a moving textured subject, correct a generated point and cancel a second tracking attempt. Verify the corrected point survives. Save and reopen the clip. Check both Key buttons at the start, at overlapping motion and feather keys and at the end. Verify frame stepping stops at project boundaries.
 
 The Linux tracker test also follows a 24-degree rotation with 24% growth and a sudden 24-pixel horizontal jump. It checks endpoint geometry, restarts from the midpoint, verifies preservation of earlier keys and rejects a restart at the final frame. In the editor, correct a middle pose with Shrink and Rotate, restart tracking, accept replacement of later keys and verify the corrected pose after reopening.
+
+## Multiple masks
+
+Run tests/layers.py to exercise all three operations, order dependence, independent key interpolation, schema 15 rejection cases and four-mask package round trips. The Windows installer test renders an inverted animated polygon with three additional shapes. For an editor check, add three masks, change the last operation, move it earlier and later, then remove and replace it. Add a polygon key on the last mask, switch to the base and preview. Verify that saving and reopening preserves both sets of keys.
