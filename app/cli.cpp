@@ -291,7 +291,7 @@ int cli(QStringList args) {
         Obj identity{{"project", p.json()},
                      {"hashes", hashes},
                      {"preset", preset},
-                     {"renderer", QString("3-") + qVersion()}};
+                     {"renderer", QString("4-") + qVersion()}};
         QByteArray key =
             QCryptographicHash::hash(QJsonDocument(identity).toJson(), QCryptographicHash::Sha256)
                 .toHex();

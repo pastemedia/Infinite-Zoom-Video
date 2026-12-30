@@ -1,3 +1,8 @@
+# 1.8.1 • Caption rendering
+
+- Bundle DejaVu Sans Bold for offline caption rendering on machines with bitmap default fonts. Rebuild cached frames on first export.
+- Check for visible white lettering at 1080p during the motion editor test.
+
 # 1.8.0 • Motion and templates
 
 - Animate captions with Fade, Rise, Pop and Reveal. Preserve existing static captions and keep versioned migration backups.

@@ -1,8 +1,12 @@
 # Third-party inventory for development
 
-## Windows offline MSI 1.8.0
+## Windows offline MSI 1.8.1
 
 The MSI is a separate distribution from the Linux test build. It embeds Qt Base (including OpenGL and OpenGL Widgets) and Qt SVG 6.12.1, the MinGW runtime, libarchive 3.8.12, WebP 1.6.0, libvpx 1.17.0, Opus 1.6.1 and the transitive DLLs selected by the PE import scan. FFmpeg and FFprobe are built from unmodified FFmpeg 7.1.2 source with networking disabled. The sources.sha256 manifest in packaging/windows identifies the exact SDK packages and FFmpeg archive. The installed licenses folder, NOTICE.txt and SHA256SUMS.txt describe the binary payload.
+
+### Caption font
+
+The editor and export worker load the unmodified [DejaVu Sans Bold](https://dejavu-fonts.github.io/) font from the installed fonts directory. The Bitstream Vera license and notices are distributed alongside it in fonts/LICENSE.txt. Characters outside this font depend on system font coverage.
 
 ### Audio preview
 

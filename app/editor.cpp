@@ -1532,6 +1532,15 @@ class Editor : public QMainWindow {
         if (draft.steps().size() < 2)
             return false;
         draft.captions = {{0, draft.count(), "Harbor light", .06, .8, "Rise"}};
+        // Exercise the export worker at full size. A bitmap fallback can leave an empty box.
+        const auto sample = ImagePipe::frame(draft, 25, {1920, 1080});
+        int ink = 0;
+        for (int y = 815; y < 915; ++y)
+            for (int x = 650; x < 1270; ++x)
+                if (qGray(sample.pixel(x, y)) > 245)
+                    ++ink;
+        if (ink < 1500)
+            return false;
         if (!motionDialog(this, draft, 0, shot) || draft.steps().first().keys.size() != 3)
             return false;
         auto result = applyTemplate(project, makeTemplate(draft));

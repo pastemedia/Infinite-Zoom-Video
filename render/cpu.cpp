@@ -1,4 +1,5 @@
 #include "core/studio.h"
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QSvgRenderer>
 #include <webp/decode.h>
@@ -460,7 +461,15 @@ static void titles(QImage &img, const Project &p, int frame) {
               "Caption rendering requires Qt Gui");
         QPainter painter(&img);
         painter.setRenderHint(QPainter::TextAntialiasing);
+        static const QString family = [] {
+            int id = QFontDatabase::addApplicationFont(QCoreApplication::applicationDirPath() +
+                                                       "/fonts/DejaVuSans-Bold.ttf");
+            return id < 0 ? QString() : QFontDatabase::applicationFontFamilies(id).value(0);
+        }();
         QFont font;
+        if (!family.isEmpty())
+            font.setFamily(family);
+        font.setStyleStrategy(QFont::PreferOutline);
         font.setBold(true);
         font.setPixelSize(qMax(6, qRound(c.height * img.height())));
         painter.setFont(font);
@@ -504,7 +513,7 @@ static void titles(QImage &img, const Project &p, int frame) {
         painter.drawRoundedRect(rect.adjusted(-margin, -margin / 2, margin, margin / 2), margin,
                                 margin);
         painter.setPen(Qt::white);
-        painter.drawText(rect, flags, c.text);
+        painter.drawText(rect.adjusted(-1, -1, 1, 1), flags, c.text);
     }
 }
 QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize size) {

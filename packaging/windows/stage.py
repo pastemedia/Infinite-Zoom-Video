@@ -40,6 +40,7 @@ for plugin in ('platforms/qwindows.dll', 'platforms/qoffscreen.dll', 'imageforma
     copy_binary(plugins/plugin, stage/Path(plugin).parent)
 print('System imports:', *sorted(system))
 (stage/'qt.conf').write_text('[Paths]\nPrefix=.\nPlugins=.\n')
+shutil.copytree('assets/fonts', stage/'fonts')
 shutil.copytree('examples', stage/'examples', ignore=shutil.ignore_patterns('*.py'))
 shutil.copytree(sdk/'share/licenses', stage/'licenses')
 (stage/'licenses/miniaudio').mkdir(exist_ok=True)

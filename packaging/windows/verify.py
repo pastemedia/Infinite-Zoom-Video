@@ -15,6 +15,9 @@ windows = set('''advapi32 authz bcrypt comdlg32 d3d11 d3d12 d3d9 dwmapi dwrite d
                  setupapi shcore shell32 shlwapi user32 userenv usp10 uxtheme version
                  winmm ws2_32 wtsapi32 xmllite'''.split())
 dlls = {p.name.lower() for p in payload.glob('*.dll')}
+for name in ("DejaVuSans-Bold.ttf", "LICENSE.txt"):
+    if expected.get(Path("fonts") / name) != hashlib.sha256((Path("assets/fonts") / name).read_bytes()).hexdigest():
+        raise RuntimeError(f"Missing or changed caption font file: {name}")
 if not any(name.startswith('libopenh264-') for name in dlls) or not (payload / 'licenses/openh264/LICENSE').is_file():
     raise RuntimeError('Missing bundled OpenH264 runtime or license')
 for path in payload.rglob('*'):
