@@ -712,6 +712,14 @@ class Ribbon : public QWidget {
                 for (int x : {band.left() + fade, band.right() + 1 - fade})
                     p.fillRect(x - 3, bottom, 6, 7, QColor("#ffbd70"));
             }
+            auto marker = [&](int t, int y, QColor color) {
+                double x = (video.first + (video.last - video.first - 1) * t / 100.) * width() / total;
+                p.fillRect(QRectF(x - 1.5, bottom + y, 3, 5), color);
+            };
+            for (int t : video.style.maskKeys.keys())
+                marker(t, 1, QColor("#ff92df"));
+            for (int t : video.style.featherKeys.keys())
+                marker(t, 7, QColor("#9dcaff"));
             for (auto k : video.motion) {
                 double x =
                     (video.first + (video.last - video.first - 1) * k.percent / 100.) * width() / total;
@@ -3289,7 +3297,46 @@ class Editor : public QMainWindow {
         layout->addLayout(time);
         time->addWidget(heading("  TIMELINE   "));
         time->addWidget(magnify);
+        auto stepFrame = [this](int dir, bool key) {
+            if (steps().empty())
+                return;
+            int frame = timeline->value();
+            if (!key) {
+                seek(frame + dir);
+                return;
+            }
+            int next = dir > 0 ? project.count() - 1 : 0;
+            for (const auto &clip : project.clips) {
+                auto consider = [&](int t) {
+                    int f = clip.first + qRound((clip.last - clip.first - 1) * t / 100.);
+                    if ((f - frame) * dir > 0 && (f - next) * dir < 0)
+                        next = f;
+                };
+                consider(0);
+                consider(100);
+                for (auto k : clip.motion)
+                    consider(k.percent);
+                for (int t : clip.style.maskKeys.keys())
+                    consider(t);
+                for (int t : clip.style.featherKeys.keys())
+                    consider(t);
+            }
+            seek(next);
+        };
+        auto keyNav = [&](QString title, int dir, bool key) {
+            auto b = new QPushButton(title);
+            b->setToolTip(
+                key ? "Jump to a video boundary, motion key, pink mask key or blue feather key"
+                    : "Move one frame");
+            b->setAutoRepeat(!key);
+            connect(b, &QPushButton::clicked, this, [stepFrame, dir, key] { stepFrame(dir, key); });
+            time->addWidget(b);
+        };
+        keyNav("‹ Key", -1, true);
+        keyNav("−1", -1, false);
         time->addWidget(timeline, 1);
+        keyNav("+1", 1, false);
+        keyNav("Key ›", 1, true);
         time->addWidget(clock);
         connect(timeline, &QSlider::sliderPressed, this, [&] { stop(); });
         connect(timeline, &QSlider::actionTriggered, this, [&](int) { stop(); });

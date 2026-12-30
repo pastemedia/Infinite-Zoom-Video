@@ -38,6 +38,14 @@ Obj VideoStyle::json() const {
         }
         obj["maskKeys"] = keys;
     }
+    if (inverted)
+        obj["inverted"] = true;
+    if (!featherKeys.empty()) {
+        Arr keys;
+        for (auto it = featherKeys.cbegin(); it != featherKeys.cend(); ++it)
+            keys.append(Obj{{"percent", it.key()}, {"feather", it.value()}});
+        obj["featherKeys"] = keys;
+    }
     if (spill)
         obj["spill"] = spill;
     if (feather)
@@ -84,6 +92,24 @@ VideoStyle VideoStyle::parse(Obj a, int schema) {
     }
     check(schema >= 13 || (!a.contains("maskKeys") && !a.contains("spill")),
           "Mask keys and spill require schema 13");
+    check(schema >= 14 || (!a.contains("inverted") && !a.contains("featherKeys")),
+          "Inverted masks and feather keys require schema 14");
+    if (a.contains("inverted")) {
+        check(a["inverted"].isBool(), "Invalid inversion flag");
+        style.inverted = a["inverted"].toBool();
+    }
+    if (a.contains("featherKeys")) {
+        auto keys = a["featherKeys"].toArray();
+        check(!keys.empty() && keys.size() <= 16, "Invalid feather key count");
+        int prior = 0;
+        for (auto item : keys) {
+            auto obj = item.toObject();
+            int time = obj["percent"].toInt(-1);
+            check(time > prior, "Feather key times must increase");
+            style.featherKeys.insert(time, obj["feather"].toDouble(-1));
+            prior = time;
+        }
+    }
     style.spill = num("spill", 0);
     if (a.contains("maskKeys")) {
         auto keys = a["maskKeys"].toArray();
@@ -117,15 +143,17 @@ VideoStyle VideoStyle::parse(Obj a, int schema) {
 }
 void VideoStyle::savePreset(const QString &path) const {
     validate();
-    writeFile(path, QJsonDocument(
-                        Obj{{"omegaAppearance", animatedMaskOrSpill() ? 2 : 1}, {"appearance", json()}})
+    writeFile(path, QJsonDocument(Obj{{"omegaAppearance", newMatte()              ? 3
+                                                          : animatedMaskOrSpill() ? 2
+                                                                                  : 1},
+                                      {"appearance", json()}})
                         .toJson(QJsonDocument::Compact));
 }
 VideoStyle VideoStyle::loadPreset(const QString &path) {
     auto obj = QJsonDocument::fromJson(readFile(path, 131072)).object();
     int version = obj["omegaAppearance"].toInt();
-    check((version == 1 || version == 2) && obj["appearance"].isObject(), "Invalid appearance preset");
-    return parse(obj["appearance"].toObject(), version == 2 ? 13 : 12);
+    check((version >= 1 && version <= 3) && obj["appearance"].isObject(), "Invalid appearance preset");
+    return parse(obj["appearance"].toObject(), version + 11);
 }
 Obj Project::json(QString root) const {
     auto ref = [&](QString f) { return root.isEmpty() ? f : QDir(root).relativeFilePath(f); };
@@ -205,8 +233,9 @@ Obj Project::json(QString root) const {
                 {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
     bool keyed =
         std::any_of(clips.cbegin(), clips.cend(), [](const auto &v) { return !v.motion.empty(); });
-    bool advanced = false, maskEffects = false;
+    bool advanced = false, maskEffects = false, matte = false;
     for (const auto &v : clips) {
+        matte |= v.style.newMatte();
         maskEffects |= v.style.animatedMaskOrSpill();
         advanced |= v.style.advanced();
         for (const auto &k : v.motion)
@@ -220,7 +249,8 @@ Obj Project::json(QString root) const {
                               [](const auto &v) { return v.style != VideoStyle{}; });
     bool layered =
         styled || keyed || clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
-    Obj result{{"schemaVersion", maskEffects                 ? 13
+    Obj result{{"schemaVersion", matte                       ? 14
+                                 : maskEffects               ? 13
                                  : advanced                  ? 12
                                  : styled                    ? 11
                                  : curves                    ? 10
@@ -387,7 +417,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 13, "Unsupported project format");
+    check(schema >= 1 && schema <= 14, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");

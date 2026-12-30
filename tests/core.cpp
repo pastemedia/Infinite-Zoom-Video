@@ -12,6 +12,34 @@ static void fails(std::function<void()> f) {
     }
     throw std::runtime_error("Expected rejection");
 }
+static void trackingTests(const QTemporaryDir &dir) {
+#ifndef Q_OS_WIN
+    if (QStandardPaths::findExecutable("ffmpeg").isEmpty() ||
+        QStandardPaths::findExecutable("ffprobe").isEmpty())
+        return;
+    VideoLayer clip;
+    clip.file = dir.filePath("moving.webm");
+    check(QProcess::execute("ffmpeg",
+                            {"-v", "error", "-f", "lavfi", "-i", "color=s=320x180:r=24:d=2", "-f",
+                             "lavfi", "-i", "smptebars=s=64x48:r=24:d=2", "-filter_complex",
+                             "[0:v][1:v]overlay=x=40+2*n:y=50:eval=frame:shortest=1", "-c:v",
+                             "libvpx-vp9", "-deadline", "realtime", clip.file}) == 0,
+          "Generate tracking fixture");
+    clip.hash = digest(clip.file);
+    clip.last = 48;
+    clip.style.mask = "Polygon";
+    clip.style.polygon = {{.14, .29}, {.32, .29}, {.32, .53}, {.14, .53}};
+    auto keys = trackPolygon(clip, 24, {});
+    check(keys.size() == 16 && keys.lastKey() == 100 &&
+              qAbs(keys.last().first().x() - .14 - 94. / 320) < .015,
+          "Track moving pattern");
+    check(trackPolygon(clip, 24, [](int) { return false; }).empty(), "Cancel tracking");
+    clip.style.polygon = {{.73, .1}, {.99, .1}, {.99, .9}, {.73, .9}};
+    fails([&] { trackPolygon(clip, 24, {}); });
+#else
+    Q_UNUSED(dir)
+#endif
+}
 static void audioTests(const QString &path) {
     QByteArray data;
     QDataStream wav(&data, QIODevice::WriteOnly);
@@ -358,6 +386,13 @@ int main(int argc, char **argv) {
         look.savePreset(preset);
         check(VideoStyle::loadPreset(preset) == look, "Animated preset persistence");
         fails([&] { VideoStyle::parse(look.json(), 12); });
+        look.inverted = true;
+        look.featherKeys = {{50, .32}, {90, .08}};
+        check(qAbs(look.featherAt(25) - .22) < 1e-6 && look.featherAt(100) == .08,
+              "Animated feather interpolation and hold");
+        look.savePreset(preset);
+        check(VideoStyle::loadPreset(preset) == look, "Preset v3 round trip");
+        fails([&] { VideoStyle::parse(look.json(), 13); });
         writeFile(preset, "{}");
         fails([&] { VideoStyle::loadPreset(preset); });
         VideoLayer turn;
@@ -371,6 +406,7 @@ int main(int argc, char **argv) {
         cacheTests(d);
         perspectiveTests(d);
         alignmentTests();
+        trackingTests(d);
         audioTests(d.filePath("preview.wav"));
         auto p = Project::read("examples/Journey.ozm");
         check(p.count() == 900, "frame count");

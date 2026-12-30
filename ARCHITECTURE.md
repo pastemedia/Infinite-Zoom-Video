@@ -136,3 +136,9 @@ Schema 13 adds optional appearance fields maskKeys and spill. The base polygon i
 Spill is in [0, 1] and requires a key color when nonzero. The renderer attenuates the component of graded chroma aligned with the key hue near the source RGB tolerance boundary. The matte remains unchanged. The eyedropper reads a cropped, scaled midpoint frame before grading.
 
 Version 2 .ozlook files use schema 13 appearance fields. Older features still save version 1. The read limit is 128 KiB. Named presets are stored per user in the AppearanceLibrary group of Omega/InfiniteZoom settings. Applying a preset copies its values into the clip.
+
+## Mask tracking and schema 14
+
+Tracking matches sparse grayscale samples from the initial cropped polygon on a proxy bounded by 320 × 240. Each frame searches up to ten pixels per axis from the previous translation. The worker returns ordinary schema 13 polygon keys. Tracking uses no external model and stores no tracking data beyond those editable poses.
+
+Schema 14 adds optional boolean inverted (true requires a mask) and featherKeys to clip appearance. A nonempty array holds up to 16 entries with strictly increasing integer percent values from 1 to 100 and feather values from 0 to 0.5. Interpolation starts at the base feather at 0% and holds after the last key. Inversion complements the shape within the cropped rectangle. These features select .ozlook version 3. Other styles retain the earlier format when possible.

@@ -15,10 +15,12 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
+#include <atomic>
 #include <optional>
 
 namespace oz {
@@ -550,7 +552,7 @@ inline void presetLibrary(QWidget *parent, const std::function<VideoStyle()> &cu
                 builtins.contains(name)
                     ? builtins.value(name)
                     : VideoStyle::parse(
-                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 13);
+                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 14);
             apply(look);
             dlg.accept();
         } catch (const std::exception &e) {
@@ -562,9 +564,100 @@ inline void presetLibrary(QWidget *parent, const std::function<VideoStyle()> &cu
     dlg.resize(475, 365);
     dlg.exec();
 }
+inline QMap<int, QPolygonF> followMask(QWidget *parent, VideoLayer clip, int fps) {
+    QProgressDialog progress("Tracking from the first frame…", "Cancel", 0, 100, parent);
+    progress.setWindowTitle("Follow polygon");
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    std::atomic<bool> cancel{false};
+    std::atomic<int> percent{0};
+    QMap<int, QPolygonF> result;
+    QString failure;
+    auto worker = QThread::create([&] {
+        try {
+            result = trackPolygon(clip, fps, [&](int n) {
+                percent.store(n);
+                return !cancel.load();
+            });
+        } catch (const std::exception &e) {
+            failure = QString::fromUtf8(e.what());
+        }
+    });
+    QTimer tick;
+    QObject::connect(&tick, &QTimer::timeout, &progress, [&] { progress.setValue(percent.load()); });
+    QObject::connect(worker, &QThread::finished, &progress, &QDialog::accept, Qt::QueuedConnection);
+    tick.start(80);
+    worker->start();
+    bool stopped = progress.exec() != QDialog::Accepted || progress.wasCanceled();
+    cancel.store(true);
+    worker->wait();
+    delete worker;
+    if (stopped)
+        return {};
+    check(failure.isEmpty(), failure);
+    return result;
+}
+
+inline void featherDialog(QWidget *parent, QMap<int, double> &keys, double initial) {
+    QDialog d(parent);
+    d.setWindowTitle("Animate feather");
+    auto layout = new QVBoxLayout(&d);
+    layout->addWidget(new QLabel(
+        QString("Starting feather at 0% is %1%. Values interpolate between keys.").arg(initial)));
+    auto table = new QTableWidget(0, 2);
+    table->setHorizontalHeaderLabels({"Clip time (%)", "Feather (%)"});
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->verticalHeader()->setDefaultSectionSize(38);
+    layout->addWidget(table);
+    auto append = [&](int t, double value) {
+        int r = table->rowCount();
+        table->insertRow(r);
+        table->setCellWidget(r, 0, number(t, 1, 100, 0));
+        table->setCellWidget(r, 1, number(value, 0, 50));
+        table->setCurrentCell(r, 0);
+        table->scrollToBottom();
+    };
+    for (auto it = keys.cbegin(); it != keys.cend(); ++it)
+        append(it.key(), 100 * it.value());
+    auto value = [&](int r, int c) {
+        return static_cast<QDoubleSpinBox *>(table->cellWidget(r, c))->value();
+    };
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout->addWidget(buttons);
+    auto add = buttons->addButton("Add key", QDialogButtonBox::ActionRole);
+    auto remove = buttons->addButton("Remove row", QDialogButtonBox::ActionRole);
+    QObject::connect(add, &QPushButton::clicked, &d, [&] {
+        if (table->rowCount() >= 16)
+            return;
+        QSet<int> used;
+        for (int r = 0; r < table->rowCount(); ++r)
+            used.insert(int(value(r, 0)));
+        int t = 100;
+        while (used.contains(t))
+            t -= 5;
+        append(t, initial);
+    });
+    QObject::connect(remove, &QPushButton::clicked, &d, [&] { table->removeRow(table->currentRow()); });
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &d, [&] {
+        QMap<int, double> draft;
+        for (int r = 0; r < table->rowCount(); ++r)
+            draft.insert(int(value(r, 0)), value(r, 1) / 100);
+        if (draft.size() != table->rowCount()) {
+            QMessageBox::warning(&d, "Duplicate time", "Use a different time for each key.");
+            return;
+        }
+        keys = draft;
+        d.accept();
+    });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    d.resize(465, 350);
+    d.exec();
+}
+
 inline void appearanceDialog(QWidget *parent, VideoStyle &style,
                              const std::function<QImage(VideoStyle)> &preview,
-                             const std::function<QImage(VideoStyle, int)> &source) {
+                             const std::function<QImage(VideoStyle, int)> &source,
+                             const std::function<QMap<int, QPolygonF>(QWidget *, VideoStyle)> &track) {
     QDialog d(parent);
     d.setWindowTitle("Video appearance");
     auto layout = new QVBoxLayout(&d);
@@ -611,6 +704,19 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     auto feather = number(style.feather * 100, 0, 50);
     extras->addRow(draw, feather);
     feather->setSuffix("% feather");
+    auto invert = new QCheckBox("Invert mask");
+    invert->setChecked(style.inverted);
+    auto featherKeys = style.featherKeys;
+    auto animate = new QPushButton;
+    auto refreshFeather = [&] {
+        animate->setText(QString("Feather keys · %1").arg(featherKeys.size()));
+    };
+    refreshFeather();
+    extras->addRow(invert, animate);
+    QObject::connect(animate, &QPushButton::clicked, &d, [&] {
+        featherDialog(&d, featherKeys, feather->value());
+        refreshFeather();
+    });
     auto key = new QCheckBox("Chroma key");
     key->setChecked(!style.keyColor.isEmpty());
     auto color = new QPushButton;
@@ -661,6 +767,8 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             a.polygon = polygon;
             a.maskKeys = maskKeys;
         }
+        a.inverted = invert->isChecked();
+        a.featherKeys = featherKeys;
         a.feather = feather->value() / 100;
         if (key->isChecked())
             a.keyColor = color->text();
@@ -701,6 +809,9 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         spill->setValue(a.spill * 100);
         mask->setCurrentText(a.mask);
         blend->setCurrentText(a.blend);
+        invert->setChecked(a.inverted);
+        featherKeys = a.featherKeys;
+        refreshFeather();
         feather->setValue(a.feather * 100);
         tolerance->setValue(a.tolerance * 100);
         softness->setValue(a.softness * 100);
@@ -710,15 +821,16 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         msg->clear();
     };
     QObject::connect(library, &QPushButton::clicked, &d, [&] { presetLibrary(&d, read, fill); });
-    auto sourceAt = [&](int percent) {
+    auto cropSettings = [&] {
         VideoStyle crop;
         crop.left = left->value() / 100;
         crop.right = right->value() / 100;
         crop.top = top->value() / 100;
         crop.bottom = bottom->value() / 100;
         crop.validate();
-        return source(crop, percent);
+        return crop;
     };
+    auto sourceAt = [&](int percent) { return source(cropSettings(), percent); };
     QObject::connect(picker, &QPushButton::clicked, &d, [&] {
         try {
             QDialog sample(&d);
@@ -761,6 +873,10 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         row->addWidget(at);
         row->addWidget(add);
         row->addWidget(drop);
+        auto follow = new QPushButton("Track motion");
+        follow->setToolTip(
+            "Follow a textured region from the start and generate editable polygon keys.");
+        row->addWidget(follow);
         auto pad = new PolygonPad(&editor);
         l->addWidget(pad, 0, Qt::AlignCenter);
         auto error = new QLabel;
@@ -804,6 +920,36 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             msg->setText(QString::fromUtf8(e.what()));
             return;
         }
+        QObject::connect(follow, &QPushButton::clicked, &editor, [&] {
+            try {
+                record();
+                if (draft.size() > 1 &&
+                    QMessageBox::question(&editor, "Track motion",
+                                          "Replace the current polygon keys if tracking succeeds?") !=
+                        QMessageBox::Yes)
+                    return;
+                auto a = cropSettings();
+                a.mask = "Polygon";
+                a.polygon = draft.value(0);
+                a.validate();
+                auto keys = track(&editor, a);
+                if (keys.empty()) {
+                    error->setText("Tracking cancelled. Existing keys are unchanged.");
+                    return;
+                }
+                keys.insert(0, a.polygon);
+                draft.swap(keys);
+                try {
+                    display(100);
+                } catch (...) {
+                    draft.swap(keys);
+                    throw;
+                }
+                error->setText("Review the generated keys and adjust points before accepting.");
+            } catch (const std::exception &e) {
+                error->setText(QString::fromUtf8(e.what()));
+            }
+        });
         QObject::connect(poses, &QComboBox::currentIndexChanged, &editor, [&] {
             try {
                 record();
@@ -1111,6 +1257,10 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
                 VideoReader reader;
                 auto image = reader.read(clip, p.fps, 0, {960, 640}, false);
                 return image.copy(crop.crop(image.size()).toAlignedRect());
+            },
+            [&](QWidget *parent, VideoStyle a) {
+                auto draft = buildDraft(a);
+                return followMask(parent, draft.clips.at(order->value() - 1), p.fps);
             });
     });
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {

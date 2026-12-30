@@ -1,3 +1,9 @@
+# 2.8.0 • Motion tracking and mask controls
+
+- Follow a textured region locally and review up to 16 editable polygon keys.
+- Invert masks and animate feathering in projects and appearance presets.
+- Step one frame or jump between video keys and boundaries on the timeline.
+
 # 2.7.0 • Animated masks and appearance library
 
 - Animate matching polygon vertices over up to 16 keys with source frames at each pose.

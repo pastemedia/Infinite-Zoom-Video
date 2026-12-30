@@ -53,6 +53,20 @@ struct VideoStyle {
     QPolygonF polygon{};
     QMap<int, QPolygonF> maskKeys{};
     double spill = 0;
+    bool inverted = false;
+    QMap<int, double> featherKeys{};
+    double featherAt(double percent) const {
+        int prior = 0;
+        double prev = feather;
+        for (auto it = featherKeys.cbegin(); it != featherKeys.cend(); ++it) {
+            if (percent <= it.key())
+                return prev + (it.value() - prev) * qMax(0., percent - prior) / (it.key() - prior);
+            prev = it.value();
+            prior = it.key();
+        }
+        return prev;
+    }
+    bool newMatte() const { return inverted || !featherKeys.empty(); }
     bool animatedMaskOrSpill() const { return !maskKeys.empty() || spill != 0; }
     QPolygonF polygonAt(double percent) const {
         if (maskKeys.empty() || percent <= 0)
@@ -87,6 +101,11 @@ struct VideoStyle {
         return {"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Difference"};
     }
     void validate() const {
+        check(!inverted || mask != "None", "Choose a mask before inverting it");
+        check(featherKeys.size() <= 16, "Use up to 16 feather keys");
+        for (auto it = featherKeys.cbegin(); it != featherKeys.cend(); ++it)
+            check(it.key() >= 1 && it.key() <= 100 && it.value() >= 0 && it.value() <= .5,
+                  "Invalid feather key");
         check(spill >= 0 && spill <= 1 && (spill == 0 || !keyColor.isEmpty()),
               "Spill suppression requires a key color and strength from 0 to 100%");
         check(maskKeys.size() <= 16 && (maskKeys.empty() || mask == "Polygon"),
@@ -169,6 +188,10 @@ struct VideoStyle {
             path.closeSubpath();
         } else
             path.addRect(box);
+        if (inverted) {
+            path.setFillRule(Qt::OddEvenFill);
+            path.addRect(box);
+        }
         return path;
     }
 };
@@ -216,6 +239,8 @@ struct VideoInfo {
     double duration;
 };
 VideoInfo probeVideo(const QString &path);
+QMap<int, QPolygonF> trackPolygon(const VideoLayer &clip, int fps,
+                                  const std::function<bool(int)> &progress);
 struct Step {
     QString scene;
     double x = .33, y = .33, r = .34, weight = 0, hold = 0, rotation = 0, feather = 0;

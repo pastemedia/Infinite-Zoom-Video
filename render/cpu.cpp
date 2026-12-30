@@ -883,6 +883,7 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         painter.setOpacity(pose.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
         auto style = v.style;
         style.rotation += pose.spin;
+        style.feather = style.featherAt(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
         style.polygon = style.polygonAt(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
         if (style != VideoStyle{}) {
             if (v.effect == "Zoom") {

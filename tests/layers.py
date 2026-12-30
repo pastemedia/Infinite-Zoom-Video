@@ -202,6 +202,27 @@ with tempfile.TemporaryDirectory() as temp:
     assert restored['schemaVersion'] == 13
     info = restored['clips'][1]['appearance']
     assert info['maskKeys'] == [mask_key] and info['spill'] == .9
+    save([styled(**poly, inverted=True)])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 14
+    key = dict(percent=100, feather=.12)
+    for invalid in [dict(**poly, inverted='yes'), dict(inverted=True), dict(featherKeys=[]),
+                    dict(featherKeys=[key, key]), dict(featherKeys=[dict(key, feather=.51)]),
+                    dict(featherKeys=[dict(key, percent=0)])]:
+        save([styled(**invalid)])
+        run('validate', '--project', folder, code=2)
+    save([clips[0], styled(**poly, inverted=True)])
+    assert sequence('inverse')[10] not in (hard[10], red[10], blue[10])
+    save([clips[0], styled(**poly, featherKeys=[key])])
+    ramp = sequence('ramp')
+    assert ramp[0] == hard[0] and ramp[-1] == soft[-1] and ramp[10] not in (soft[10], hard[10])
+    save([clips[0], dict(turn, appearance=dict(**anim, inverted=True, featherKeys=[key]))])
+    run('package', '--project', folder, '--out', root / 'inverse.ozmp')
+    run('unpack', '--project', root / 'inverse.ozmp', '--out', root / 'inverse.ozm')
+    restored = json.loads(run('inspect', '--project', root / 'inverse.ozm'))
+    info = restored['clips'][1]['appearance']
+    assert restored['schemaVersion'] == 14 and info['inverted'] and info['featherKeys'] == [key]
+    print('PASS: inversion, animated feather, schema validation and package')
     print('PASS: animated mask, endpoint hold, spill suppression and package')
     print('PASS: polygon, feather, source color key, animated rotation and package')
     print('PASS: rotation, crop, masks, blending, color, rotated handles and package')
