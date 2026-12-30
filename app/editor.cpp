@@ -1800,9 +1800,11 @@ class Editor : public QMainWindow {
         }
         stop();
         auto draft = project;
-        if (endlessDialog(this, draft, timeline->value())) {
-            change([&] { project = draft; }, true);
-            seek(0);
+        int frame = timeline->value();
+        if (endlessDialog(this, draft, frame)) {
+            if (project.json() != draft.json())
+                change([&] { project = draft; }, true);
+            seek(frame);
             note("Endless camera applied. Space plays the loop. Check loop reviews the seam.");
         }
     }
@@ -2318,6 +2320,68 @@ class Editor : public QMainWindow {
             return false;
         history(false);
         return project.json() == after;
+    }
+    bool cameraSmoke(const QString &shot) {
+        if (steps().size() != 3 || (!shot.isEmpty() && QFileInfo::exists(shot)))
+            return false;
+        steps()[0].hold = .25;
+        steps()[1].weight = 2;
+        auto before = project.json();
+        bool ok = false;
+        QTimer::singleShot(300, this, [&] {
+            auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!d)
+                return;
+            auto preset = d->findChild<QComboBox *>("cameraPreset");
+            auto count = d->findChild<QSpinBox *>();
+            auto depth = d->findChild<QDoubleSpinBox *>("cameraDepth");
+            auto compare = d->findChild<QPushButton *>("compareDepth");
+            auto frame = d->findChild<QSlider *>("cameraFrame");
+            auto wipe = d->findChild<QSlider *>("cameraWipe");
+            auto image = d->findChild<QLabel *>("cameraPreview");
+            if (!preset || !count || !depth || !compare || !frame || !wipe || !image) {
+                d->reject();
+                return;
+            }
+            count->setValue(3);
+            depth->setValue(1.76);
+            preset->setCurrentText("Spiral out");
+            frame->setValue(71);
+            compare->click();
+            QTimer::singleShot(750, d, [&, d, wipe, image] {
+                wipe->setValue(0);
+                auto right = image->pixmap().toImage();
+                wipe->setValue(100);
+                auto left = image->pixmap().toImage();
+                wipe->setValue(50);
+                // Exclude the corner labels when checking the two image samples.
+                QRect area(0, 40, left.width(), left.height() - 40);
+                ok = wipe->isVisible() && !left.isNull() && right.size() == left.size() &&
+                     left.copy(area) != right.copy(area) && (shot.isEmpty() || d->grab().save(shot));
+                d->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+            });
+        });
+        endlessCamera();
+        if (!ok || timeline->value() != 71 || project.endless.cycles != 3 || !project.endless.outward ||
+            project.endless.depth[0] != 1.76 || project.endless.parallax != 1 ||
+            steps()[0].hold != .25 || steps()[1].weight != 2)
+            return false;
+        auto applied = project.json();
+        history(true);
+        if (project.json() != before)
+            return false;
+        history(false);
+        if (project.json() != applied)
+            return false;
+        QTimer::singleShot(200, this, [] {
+            if (auto d = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
+                d->findChild<QSlider *>("cameraFrame")->setValue(12);
+                d->findChild<QSpinBox *>()->setValue(8);
+                d->reject();
+            }
+        });
+        endlessCamera();
+        return project.json() == applied && timeline->value() == 71;
     }
     bool searchSmoke() {
         if (list->count() != 3 || row() != 0)
@@ -3689,6 +3753,7 @@ int main(int argc, char **argv) {
  QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0px;}QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{background:#151a20;}
  QSlider::groove:horizontal{background:#34424e;height:10px;border-radius:4px;}
  QSlider::sub-page:horizontal{background:#8065f1;}QSlider::handle:horizontal{background:#c5bcff;width:7px;margin:-5px 0;}
+ QPushButton#compareDepth:checked{background:#443774;border-color:#ab98fa;color:white;}
  QPushButton#camera{color:#e1d9ff;background:#362e59;border-color:#7565b6;}
  QPushButton#accent:hover,QPushButton#camera:hover{background:#8067ef;}
  QPushButton:pressed{background:#443773;}
@@ -3722,6 +3787,9 @@ int main(int argc, char **argv) {
                               : editor.gallerySmoke(app.arguments().value(3));
             app.exit(result ? 0 : 1);
         });
+    if (app.arguments().value(2) == "--camera-test")
+        QTimer::singleShot(500, &editor,
+                           [&] { app.exit(editor.cameraSmoke(app.arguments().value(3)) ? 0 : 1); });
     if (app.arguments().value(2) == "--search-test")
         QTimer::singleShot(500, &editor, [&] { app.exit(editor.searchSmoke() ? 0 : 1); });
     if (app.arguments().value(2) == "--demo-test")

@@ -18,16 +18,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 147727b3d2f3f94b89e0cceede469f1e75990d27
+          ref: 67ea024f536e58007fcae973f5ae21e1afc0c73c
           path: distribution
           sparse-checkout: |
-            OmegaZoom-2.14.1-Windows-x64.msi
+            OmegaZoom-2.15.0-Windows-x64.msi
           sparse-checkout-cone-mode: false
       - name: Verify MSI and exercise installed editor under a 4 GiB job limit
         shell: pwsh
         run: |
           $msi = (Get-Item distribution/*.msi).FullName
-          if ((Get-FileHash $msi).Hash -ne 'b87480991588cdf5f775af28af69e8b1777b1cd4eabcb4c420646b8114a85b60') {
+          if ((Get-FileHash $msi).Hash -ne '2b3333a01679cafd9d97023ca25ea554786fdce554fbdcce9501d1fa44e704fa') {
             throw 'Unexpected MSI checksum'
           }
           $root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
@@ -38,7 +38,7 @@ jobs:
           }
           Invoke-Msi /i
           try {
-            python tests/installed.py "$root\2.14.1" ${{ matrix.demo }}
+            python tests/installed.py "$root\2.15.0" ${{ matrix.demo }}
             if ($LASTEXITCODE) { throw 'Qualification failed' }
           } finally {
             Invoke-Msi /x

@@ -173,7 +173,19 @@ class KeyCurve final : public QWidget {
         connect(grid.table->model(), &QAbstractItemModel::rowsRemoved, this, [this] { update(); });
     }
 };
-inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
+class CameraPreview final : public QLabel {
+  public:
+    QSlider *divider = nullptr;
+    void mousePressEvent(QMouseEvent *e) override { mouseMoveEvent(e); }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (divider && divider->isVisible() && (e->buttons() & Qt::LeftButton)) {
+            int w = qRound(pixmap().deviceIndependentSize().width());
+            if (w > 0)
+                divider->setValue(qRound((e->position().x() - (width() - w) * .5) * 100 / w));
+        }
+    }
+};
+inline bool endlessDialog(QWidget *parent, Project &project, int &frame) {
     QDialog d(parent);
     d.setWindowTitle("Endless camera");
     auto layout = new QVBoxLayout(&d);
@@ -188,6 +200,7 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
         {"Current settings", "Slow orbit", "Dolly through", "Side drift", "Spiral out", "Pure zoom"});
     for (int i = 1; i < preset->count(); ++i)
         preset->setItemIcon(i, glyph(preset->itemText(i), "#bbaaff"));
+    preset->setObjectName("cameraPreset");
     form->addRow("Motion", preset);
     const auto initial = project.endless;
     auto direction = new QComboBox;
@@ -195,6 +208,7 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     form->addRow("Travel", direction);
     auto cycles = new QSpinBox;
     cycles->setRange(1, 12);
+    cycles->setValue(initial.cycles);
     form->addRow("Cycles per export", cycles);
     auto x = number(0, -25, 25), y = number(0, -25, 25), pulse = number(0, 0, 2),
          roll = number(0, -20, 20), parallax = number(0, 0, 200);
@@ -210,34 +224,73 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     int overlays = 0;
     for (const auto &s : project.steps())
         overlays = qMax(overlays, int(project.scenes.value(s.scene).overlays.size()));
-    for (int i = 1; i <= 8; ++i)
-        slot->addItem(QString("Overlay %1").arg(i));
+    for (int i = 0; i < overlays; ++i)
+        slot->addItem(QString("Overlay %1").arg(i + 1));
     auto depth = number(initial.depth[0], -2, 2);
+    depth->setObjectName("cameraDepth");
+    depth->setAccessibleName("Overlay depth");
+    slot->setAccessibleName("Overlay position");
     auto depths = initial.depth;
     depthRow->addWidget(slot);
     depthRow->addWidget(depth);
     form->addRow("Depth", depthRow);
-    auto help = new QLabel(
-        overlays
-            ? QString("Depth follows layer order across scenes. Zero locks a layer to the base. "
-                      "Negative values reverse the offset.")
-            : QString("Add a transparent artwork overlay for parallax, or open the Endless demo."));
+    auto source = new QLabel;
+    source->setMaximumWidth(285);
+    source->setTextFormat(Qt::PlainText);
+    auto help =
+        new QLabel(overlays ? "Depth follows overlay order across scenes. Zero anchors a layer. "
+                              "Negative values reverse its motion."
+                            : "Add a transparent overlay to use parallax, or try the Endless demo.");
+    slot->setEnabled(overlays > 0);
+    depth->setEnabled(overlays > 0);
+    parallax->setEnabled(overlays > 0);
+    source->setVisible(overlays > 0);
+    form->addRow(source);
     help->setWordWrap(true);
-    help->setMaximumWidth(310);
+    help->setMaximumWidth(290);
     form->addRow(help);
-    QObject::connect(depth, &QDoubleSpinBox::valueChanged, &d,
-                     [&](double v) { depths[slot->currentIndex()] = v; });
-    QObject::connect(slot, &QComboBox::currentIndexChanged, &d,
-                     [&](int i) { depth->setValue(depths[i]); });
-    auto image = new QLabel;
+    QObject::connect(depth, &QDoubleSpinBox::valueChanged, &d, [&](double v) {
+        if (slot->currentIndex() >= 0)
+            depths[slot->currentIndex()] = v;
+    });
+    QObject::connect(slot, &QComboBox::currentIndexChanged, &d, [&](int i) {
+        if (i >= 0) {
+            QSignalBlocker block(depth);
+            depth->setValue(depths[i]);
+        }
+    });
+    auto image = new CameraPreview;
+    image->setObjectName("cameraPreview");
     image->setFixedSize(500, 282);
     image->setAlignment(Qt::AlignCenter);
     image->setStyleSheet("background:#10151b;");
     preview->addWidget(image);
+    auto wipe = new QSlider(Qt::Horizontal);
+    image->divider = wipe;
+    wipe->setObjectName("cameraWipe");
+    wipe->setAccessibleName("Parallax comparison divider");
+    wipe->setRange(0, 100);
+    wipe->setValue(50);
+    wipe->setToolTip("Move the divider between the base camera and the parallax preview.");
+    wipe->hide();
+    auto splitRow = new QHBoxLayout;
+    auto splitLabel = new QLabel("Split");
+    splitLabel->hide();
+    splitLabel->setBuddy(wipe);
+    splitRow->addWidget(splitLabel);
+    splitRow->addWidget(wipe, 1);
+    preview->addLayout(splitRow);
     auto scrub = new QSlider(Qt::Horizontal);
     scrub->setRange(0, project.count() - 1);
+    scrub->setAccessibleName("Camera preview frame");
+    scrub->setObjectName("cameraFrame");
     scrub->setValue(frame);
-    preview->addWidget(scrub);
+    auto scrubRow = new QHBoxLayout;
+    auto scrubLabel = new QLabel("Time");
+    scrubLabel->setBuddy(scrub);
+    scrubRow->addWidget(scrubLabel);
+    scrubRow->addWidget(scrub, 1);
+    preview->addLayout(scrubRow);
     auto status = new QLabel;
     status->setMaximumWidth(500);
     status->setWordWrap(true);
@@ -245,7 +298,17 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     auto play = new QPushButton("Preview loop");
     play->setIcon(glyph("Play"));
     play->setCheckable(true);
-    preview->addWidget(play);
+    auto compare = new QPushButton("Compare parallax");
+    compare->setObjectName("compareDepth");
+    compare->setCheckable(true);
+    compare->setEnabled(overlays > 0);
+    compare->setToolTip("Left shows the base camera. Right shows your parallax settings. This "
+                        "comparison is preview only.");
+    compare->setIcon(glyph("Side drift"));
+    auto controls = new QHBoxLayout;
+    controls->addWidget(play);
+    controls->addWidget(compare);
+    preview->addLayout(controls);
     auto hint = new QLabel("Apply sets Direction to Loop. The camera repeats within the project "
                            "duration. Audio, captions and video keep their timeline timing.");
     hint->setWordWrap(true);
@@ -262,11 +325,17 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
         auto &e = p.endless;
         e.outward = direction->currentIndex() == 1;
         e.cycles = cycles->value();
-        e.x = x->value() / 100;
-        e.y = y->value() / 100;
-        e.pulse = pulse->value();
-        e.roll = roll->value();
-        e.parallax = parallax->value() / 100;
+        // Keep full precision when reopening values rounded for display.
+        auto value = [&](QDoubleSpinBox *box, double original, double scale = 1.) {
+            if (!preset->currentIndex() && qAbs(box->value() - original * scale) < .005)
+                return original;
+            return box->value() / scale;
+        };
+        e.x = value(x, initial.x, 100);
+        e.y = value(y, initial.y, 100);
+        e.pulse = value(pulse, initial.pulse);
+        e.roll = value(roll, initial.roll);
+        e.parallax = value(parallax, initial.parallax, 100);
         e.depth = depths;
         if (continuous->isChecked())
             for (auto &s : p.steps()) {
@@ -306,35 +375,94 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
             }
         }
         direction->setCurrentIndex(e.outward);
-        cycles->setValue(e.cycles);
+
         x->setValue(e.x * 100);
         y->setValue(e.y * 100);
         pulse->setValue(e.pulse);
         roll->setValue(e.roll);
         parallax->setValue(e.parallax * 100);
-        depths = e.depth;
-        depth->setValue(depths[slot->currentIndex()]);
-        continuous->setChecked(i != 0);
+        if (!i) {
+            cycles->setValue(initial.cycles);
+            depths = initial.depth;
+            if (overlays) {
+                QSignalBlocker block(depth);
+                depth->setValue(depths[slot->currentIndex()]);
+            }
+            continuous->setChecked(false);
+        }
     };
     load(0);
+    // Moving the divider only composites the two cached samples.
+    QImage camera, flat;
+    auto composite = [&] {
+        if (camera.isNull())
+            return;
+        // Give each divider position a fresh pixmap cache key for QLabel.
+        auto pix = QPixmap::fromImage(camera.copy());
+        if (compare->isChecked() && flat.size() == camera.size()) {
+            int edge = qRound(camera.width() * wipe->value() / 100.);
+            QPainter painter(&pix);
+            QRect left(0, 0, edge, camera.height());
+            if (edge > 0)
+                painter.drawImage(left, flat, left);
+            painter.setPen(QPen(QColor("#dbcaff"), 2));
+            if (edge > 0 && edge < camera.width())
+                painter.drawLine(edge, 0, edge, camera.height());
+            auto label = [&](QString text, int x) {
+                QRect badge(x, 8, painter.fontMetrics().horizontalAdvance(text) + 16, 23);
+                painter.fillRect(badge, QColor(10, 12, 26, 215));
+                painter.setPen(Qt::white);
+                painter.drawText(badge, Qt::AlignCenter, text);
+            };
+            if (edge > 110)
+                label("Base camera", 8);
+            if (camera.width() - edge > 110)
+                label("Parallax",
+                      camera.width() - painter.fontMetrics().horizontalAdvance("Parallax") - 24);
+        }
+        image->setPixmap(pix);
+    };
     auto draw = [&] {
         try {
             auto p = draft();
             Route route(p);
+            int n = scrub->value();
             auto size = QSize(p.w, p.h).scaled(image->size(), Qt::KeepAspectRatio);
-            auto sample = ImagePipe::frame(p, scrub->value(), size, true);
-            image->setPixmap(QPixmap::fromImage(sample));
-            auto pose = route.at(scrub->value());
+            auto pose = route.at(n);
+            const auto &scene = p.scenes[route.steps[pose.index].scene];
+            auto file = scene.overlays.value(slot->currentIndex());
+            source->setText(file.isEmpty() ? QString("No layer in this scene")
+                                           : source->fontMetrics().elidedText(
+                                                 QFileInfo(file).fileName(), Qt::ElideMiddle, 278));
+            source->setToolTip(file);
+            camera = ImagePipe::frame(p, n, size, true);
+            flat = {};
+            if (compare->isChecked()) {
+                p.endless.parallax = 0;
+                flat = ImagePipe::frame(p, n, size, true);
+            }
+            composite();
+            int cycle = 1 + qint64(n) * cycles->value() / p.count();
             double stops = 0;
             for (double span : route.distances)
                 stops += span / std::log(2.);
-            status->setText(QString("Scene %1 / %2    ·    %3 s per cycle    ·    %4 stops/s average")
-                                .arg(pose.index + 1)
-                                .arg(route.steps.size())
-                                .arg(double(p.seconds) / p.endless.cycles, 0, 'f', 2)
-                                .arg(stops * p.endless.cycles / p.seconds, 0, 'f', 2));
+            auto message = QString("Frame %1   ·   Scene %2/%3   ·   Cycle %4/%5   ·   %6 s per cycle")
+                               .arg(n)
+                               .arg(pose.index + 1)
+                               .arg(route.steps.size())
+                               .arg(cycle)
+                               .arg(cycles->value())
+                               .arg(double(p.seconds) / cycles->value(), 0, 'f', 2);
+            status->setToolTip(
+                QString("%1 stops/s average").arg(stops * cycles->value() / p.seconds, 0, 'f', 2));
+            if (compare->isChecked() &&
+                (!parallax->value() || (!x->value() && !y->value() && !pulse->value())))
+                message += "\nSet parallax above zero and add pan or zoom pulse to see depth.";
+            status->setText(message);
         } catch (const std::exception &e) {
             play->setChecked(false);
+            image->clear();
+            camera = {};
             status->setText(e.what());
         }
     };
@@ -347,6 +475,14 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
     };
     for (auto field : {x, y, pulse, roll, parallax, depth})
         QObject::connect(field, &QDoubleSpinBox::valueChanged, &d, schedule);
+    QObject::connect(wipe, &QSlider::valueChanged, &d, composite);
+    QObject::connect(compare, &QPushButton::toggled, &d, [&](bool enabled) {
+        wipe->setVisible(enabled);
+        splitLabel->setVisible(enabled);
+        image->setCursor(enabled ? Qt::SplitHCursor : Qt::ArrowCursor);
+        schedule();
+    });
+    QObject::connect(slot, &QComboBox::currentIndexChanged, &d, schedule);
     QObject::connect(cycles, &QSpinBox::valueChanged, &d, schedule);
     QObject::connect(direction, &QComboBox::currentIndexChanged, &d, schedule);
     QObject::connect(continuous, &QCheckBox::toggled, &d, schedule);
@@ -379,6 +515,7 @@ inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
             auto p = draft();
             Route verify(p);
             project = p;
+            frame = scrub->value();
             d.accept();
         } catch (const std::exception &e) {
             status->setText(e.what());

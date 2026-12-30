@@ -1,3 +1,9 @@
+# 2.15.0 • Compare endless camera depth
+
+- Drag a divider over a single frame to compare the base camera with parallax. The preview shows the active overlay filename, frame, scene and cycle.
+- Keep repeat count, depth and scene timing choices when auditioning motion presets. Restore the original draft with Current settings.
+- Return to the preview position on Apply. Avoid creating undo entries for unchanged camera settings.
+
 # 2.14.1 • Scene search and removal
 
 - Keep the selected scene visible while filtering and refresh matches after reorder and undo.

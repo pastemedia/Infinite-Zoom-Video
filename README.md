@@ -4,11 +4,11 @@ Native C++20 / Qt 6 development build. Create an endless loop or a one-way camer
 
 ## Install on Windows x64
 
-**Windows users** Install 2.14.1 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 2.15.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.14.1-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.14.1-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.15.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.15.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.14.1-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.15.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Find your way around the editor
 
@@ -23,9 +23,11 @@ The timeline highlights the current segment. Wider segments show artwork and, wh
 Choose **Open demo → Endless** and press **Space**. Follow the lanterns through the three gates. Open **Journey → Endless camera** (Ctrl+Shift+K), select **Spiral out** and click **Preview loop**. Scrub to inspect a transition. **Apply camera** sets the project to Loop. **Cancel** discards the draft.
 
 - Set one to twelve cycles within the existing duration. Two cycles in twelve seconds take six seconds each. Keep one cycle for a file you plan to repeat in a player. The editor can loop indefinitely. Exports have a finite duration.
-- Try **Slow orbit**, **Dolly through**, **Side drift** or **Pure zoom**. Presets reset the cycle count and depth settings. Clear **Remove holds and timing weights** to retain your scene timing. Holds must fit inside one cycle.
+- Try **Slow orbit**, **Dolly through**, **Side drift** or **Pure zoom**. Switching motion presets preserves the cycle count, overlay depths and timing checkbox. **Current settings** restores the camera from when you opened the dialog. Choose **Remove holds and timing weights** only when you want to clear scene timing. Holds must fit inside one cycle.
 - Pan X and Y move around the route. Zoom pulse adds a gradual push and release. Roll tilts the camera. Leave room near the edges because pan and roll crop the picture to keep it covered.
 - Use separate transparent artwork overlays for parallax. Put far and near objects in consistent overlay positions across scenes. Select a position under **Depth**. Zero anchors it to the base, positive values increase relative movement and negative values reverse it. Parallax uses pan or pulse and cannot separate objects in a flat photo.
+- Choose **Compare parallax** on a layered project. Drag across the image or use the divider slider. The left side shows the same frame with parallax set to zero. The right side shows your draft. Both sides retain the base pan, zoom and roll. Pause and scrub to inspect the effect. The divider and labels never appear in exports.
+- Only overlay positions used on this route appear in the depth selector. The filename identifies the artwork at that position in the current scene. Apply returns to the preview frame. Cancel keeps the previous project and playhead.
 - Fit the last portal to the first scene and use **Check loop**. Captions, video and audio retain their original timeline positions, so check those boundaries separately.
 
 ## Try the editor
