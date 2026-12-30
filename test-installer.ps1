@@ -5,7 +5,7 @@ $msi = (Resolve-Path $Installer).Path
 $expected = ((Get-Content "$msi.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $msi).Hash -ne $expected) { throw 'MSI checksum failed' }
 $root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
-$install = Join-Path $root '1.0.1'
+$install = Join-Path $root '1.1.0'
 $exe = Join-Path $install 'omegazoom.exe'
 if (Test-Path $root) { throw 'Test requires a fresh user profile' }
 $testDir = Join-Path $env:TEMP ('Omega-' + [Guid]::NewGuid())
@@ -49,6 +49,17 @@ try {
     if ($video.nb_read_frames -ne '300' -or $video.codec_name -ne 'vp9' -or
         $video.width -ne 1280 -or $video.height -ne 720) { throw 'Output verification failed' }
     Copy-Item "$testDir\test.webm" .
+    Invoke-Checked $exe 'render --project reopened.ozm --preset 1080p-mp4 --out review.mp4'
+    $probe = & "$install\ffprobe.exe" -v error -count_frames -show_streams -show_format -of json "$testDir\review.mp4"
+    $meta = $probe | ConvertFrom-Json
+    $video, $sound = $meta.streams
+    if ($video.nb_read_frames -ne '300' -or $video.codec_name -ne 'h264' -or
+        $video.width -ne 1920 -or $video.height -ne 1080 -or $video.pix_fmt -ne 'yuv420p' -or
+        $video.r_frame_rate -ne '30/1' -or $sound.codec_name -ne 'aac' -or
+        $sound.sample_rate -ne '48000' -or [math]::Abs([double]$sound.duration - 10) -gt (1/30) -or
+        [math]::Abs([double]$meta.format.duration - 10) -gt (1/30)) { throw 'MP4 verification failed' }
+    Copy-Item "$testDir\review.mp4" .
+    Write-Host 'PASS: 300-frame 1080p H.264 MP4 and 48 kHz AAC narration'
     $backup = Join-Path $testDir 'omegazoom.saved'
     Move-Item $exe $backup
     Invoke-Checked msiexec.exe "/fa `"$msi`" /qn /norestart"
@@ -61,19 +72,20 @@ if ((Test-Path $exe) -or (Test-Path $shortcut) -or !(Test-Path "$testDir\reopene
 }
 Write-Host 'PASS: install, file hashes, shortcut, GUI, package, export, repair, uninstall and user data'
 
-foreach ($old in '0.2.0','1.0.0') {
+foreach ($old in '0.2.0','1.0.0','1.0.1') {
     $previous = Join-Path (Split-Path $msi) "OmegaZoom-$old-Windows-x64.msi"
     if (Test-Path $previous) {
         $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
         if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
         Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
-        $oldExe = Join-Path $root 'omegazoom.exe'
-        Invoke-Checked $oldExe "validate --project `"$root\examples\Five.ozm`""
+        $oldRoot = if ($old -eq '1.0.1') { Join-Path $root $old } else { $root }
+        $oldExe = Join-Path $oldRoot 'omegazoom.exe'
+        Invoke-Checked $oldExe "validate --project `"$oldRoot\examples\Five.ozm`""
         Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade-$old.log`""
         try {
             if (Test-Path $oldExe) { throw "Old version still present" }
             $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
-            if ($ver -ne '1.0.1') { throw "Unexpected upgraded version $ver" }
+            if ($ver -ne '1.1.0') { throw "Unexpected upgraded version $ver" }
             foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
                 $hash, $file = $line -split '  ',2
                 if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
@@ -83,6 +95,6 @@ foreach ($old in '0.2.0','1.0.0') {
             Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
         }
         if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
-        Write-Host "PASS: $old to 1.0.1 upgrade and project preservation"
+        Write-Host "PASS: $old to 1.1.0 upgrade and project preservation"
     }
 }
