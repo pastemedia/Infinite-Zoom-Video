@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Test native install, UI, export, repair and removal
-        run: ./test-installer.ps1 -Installer (Get-Item OmegaZoom-1.7.0-Windows-x64.msi).FullName
+        run: ./test-installer.ps1 -Installer (Get-Item OmegaZoom-1.8.0-Windows-x64.msi).FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -26,6 +26,7 @@ jobs:
             matches.png
             preview.png
             journey.png
+            motion.png
             narration.png
             test.webm
             review.mp4
