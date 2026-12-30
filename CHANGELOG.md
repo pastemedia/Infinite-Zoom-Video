@@ -1,3 +1,9 @@
+# 2.11.0 • Bézier masks and expansion
+
+- Smooth a polygon, drag mirrored controls, toggle individual corners and return to straight edges.
+- Expand or contract each mask independently before inversion and feathering.
+- Preserve handles and expansion in project packages and appearance presets.
+
 # 2.10.0 • Multiple video masks
 
 - Combine up to four masks per video layer using Add, Subtract and Intersect.

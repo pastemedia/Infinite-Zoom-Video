@@ -398,7 +398,17 @@ class PolygonPad final : public QWidget {
 
   public:
     using QWidget::QWidget;
-    QPolygonF points;
+    QPolygonF points, handles;
+    int handleSide = 0;
+    double expansion = 0;
+    void smooth() {
+        handles.clear();
+        for (int i = 0; i < points.size(); ++i)
+            handles << QPointF(1. / 6, 0);
+    }
+    QPointF control(int i, int side) const {
+        return screen(points[i] + MaskData::tangent(points, i, handles[i]) * side);
+    }
     QImage source;
     bool fixedVertices = false;
     std::function<void(QColor)> sample;
@@ -413,9 +423,27 @@ class PolygonPad final : public QWidget {
         for (auto pt : points)
             poly << screen(pt);
         p.setBrush(QColor(15, 109, 118, 75));
-        if (poly.size() > 2)
-            p.drawPolygon(poly);
-        else
+        if (poly.size() > 2) {
+            VideoStyle shape;
+            shape.mask = "Polygon";
+            shape.polygon = points;
+            shape.handles = handles;
+            shape.expansion = expansion;
+            p.drawPath(shape.shape(area()));
+            if (expansion != 0) {
+                p.setPen(QPen(QColor("#d2f9ff"), 1, Qt::DashLine));
+                p.setBrush(Qt::NoBrush);
+                p.drawPath(MaskData::contour(points, handles, area()));
+            }
+            p.setPen(QPen(QColor("#ffcc77"), 1.5));
+            p.setBrush(QColor("#ffcc77"));
+            for (int i = 0; i < handles.size(); ++i) {
+                p.drawLine(control(i, -1), control(i, 1));
+                for (int side : {-1, 1})
+                    p.drawEllipse(control(i, side), 4, 4);
+            }
+            p.setPen(QPen(QColor("#6fffd2"), 2));
+        } else
             p.drawPolyline(poly);
         p.setBrush(QColor("#112831"));
         for (auto pt : poly)
@@ -423,6 +451,7 @@ class PolygonPad final : public QWidget {
     }
     void mousePressEvent(QMouseEvent *e) override {
         drag = -1;
+        handleSide = 0;
         if (sample) {
             if (e->button() == Qt::LeftButton && area().contains(e->position()) && !source.isNull()) {
                 auto pt = unit(e->position());
@@ -440,14 +469,31 @@ class PolygonPad final : public QWidget {
         }
         for (int i = 0; i < points.size(); ++i)
             if (QLineF(screen(points[i]), e->position()).length() < 9) {
-                if (e->button() == Qt::RightButton) {
-                    if (!fixedVertices)
+                if (e->modifiers().testFlag(Qt::ControlModifier) && points.size() >= 3) {
+                    if (handles.empty())
+                        handles.resize(points.size());
+                    handles[i] = handles[i].isNull() ? QPointF(1. / 6, 0) : QPointF();
+                } else if (e->button() == Qt::RightButton) {
+                    if (!fixedVertices) {
                         points.removeAt(i);
+                        if (!handles.empty())
+                            handles.removeAt(i);
+                        if (points.size() < 3)
+                            handles.clear();
+                    }
                 } else
                     drag = i;
                 update();
                 return;
             }
+        if (e->button() == Qt::LeftButton)
+            for (int i = 0; i < handles.size(); ++i)
+                for (int side : {-1, 1})
+                    if (QLineF(control(i, side), e->position()).length() < 8) {
+                        drag = i;
+                        handleSide = side;
+                        return;
+                    }
         if (fixedVertices || e->button() != Qt::LeftButton || points.size() >= 64)
             return;
         drag = int(points.size());
@@ -455,6 +501,18 @@ class PolygonPad final : public QWidget {
             double best = 12;
             for (int i = 0; i < points.size(); ++i) {
                 auto a = screen(points[i]), v = screen(points[(i + 1) % points.size()]) - a;
+                if (!handles.empty()) {
+                    QPainterPath segment(a);
+                    segment.cubicTo(control(i, 1), control((i + 1) % int(points.size()), -1), a + v);
+                    for (int k = 1; k < 64; ++k) {
+                        double dist = QLineF(segment.pointAtPercent(k / 64.), e->position()).length();
+                        if (dist < best) {
+                            best = dist;
+                            drag = i + 1;
+                        }
+                    }
+                    continue;
+                }
                 auto u = qBound(0.,
                                 QPointF::dotProduct(e->position() - a, v) /
                                     qMax(.001, QPointF::dotProduct(v, v)),
@@ -466,6 +524,8 @@ class PolygonPad final : public QWidget {
                 }
             }
         }
+        if (!handles.empty())
+            handles.insert(drag, QPointF(1. / 6, 0));
         points.insert(drag, unit(e->position()));
         update();
     }
@@ -478,7 +538,14 @@ class PolygonPad final : public QWidget {
             update();
         }
         if (drag >= 0 && drag < points.size() && (e->buttons() & Qt::LeftButton)) {
-            points[drag] = unit(e->position());
+            if (handleSide && drag < handles.size()) {
+                auto v = MaskData::axis(points, drag);
+                auto delta = (unit(e->position()) - points[drag]) * handleSide;
+                double norm = qMax(1e-12, QPointF::dotProduct(v, v));
+                handles[drag] = {qBound(-1., QPointF::dotProduct(delta, v) / norm, 1.),
+                                 qBound(-1., QPointF::dotProduct(delta, {-v.y(), v.x()}) / norm, 1.)};
+            } else
+                points[drag] = unit(e->position());
             update();
         }
     }
@@ -568,7 +635,7 @@ inline void presetLibrary(QWidget *parent, const std::function<VideoStyle()> &cu
                 builtins.contains(name)
                     ? builtins.value(name)
                     : VideoStyle::parse(
-                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 15);
+                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 16);
             apply(look);
             dlg.accept();
         } catch (const std::exception &e) {
@@ -729,7 +796,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     form->addRow("Gamma", gamma);
     auto extras = new QFormLayout;
     side->addLayout(extras);
-    QPolygonF polygon = style.polygon;
+    QPolygonF polygon = style.polygon, handles = style.handles;
     auto maskKeys = style.maskKeys;
     auto draw = new QPushButton("Draw polygon…");
     auto feather = number(style.feather * 100, 0, 50);
@@ -744,6 +811,10 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     };
     refreshFeather();
     extras->addRow(invert, animate);
+    auto expansion = number(style.expansion * 100, -25, 25);
+    expansion->setSuffix("%");
+    expansion->setToolTip("Grow or shrink the shape before inversion and feathering");
+    extras->addRow("Expansion", expansion);
     QObject::connect(animate, &QPushButton::clicked, &d, [&] {
         featherDialog(&d, featherKeys, feather->value());
         refreshFeather();
@@ -793,6 +864,8 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         m.mask = mask->currentText();
         m.operation = operation->currentText();
         m.polygon = m.mask == "Polygon" ? polygon : QPolygonF{};
+        m.handles = m.mask == "Polygon" ? handles : QPolygonF{};
+        m.expansion = expansion->value() / 100;
         m.maskKeys = m.mask == "Polygon" ? maskKeys : QMap<int, QPolygonF>{};
         m.inverted = invert->isChecked();
         m.featherKeys = featherKeys;
@@ -813,6 +886,8 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         earlier->setEnabled(index > 1);
         later->setEnabled(index > 0 && index + 1 < masks.size());
         polygon = m.polygon;
+        handles = m.handles;
+        expansion->setValue(m.expansion * 100);
         maskKeys = m.maskKeys;
         mask->setCurrentText(m.mask);
         invert->setChecked(m.inverted);
@@ -949,9 +1024,9 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         QDialog editor(&d);
         editor.setWindowTitle("Polygon mask");
         auto l = new QVBoxLayout(&editor);
-        l->addWidget(
-            new QLabel("Draw at 0%. Click edges to insert and right-click points to "
-                       "remove.\nShift-drag to move the shape. Track from the selected pose."));
+        l->addWidget(new QLabel("Draw at 0%. Click edges to insert and right-click points to "
+                                "remove.\nShift-drag to move. Ctrl-click an anchor to toggle a corner. "
+                                "Drag gold handles to adjust all poses."));
         auto row = new QHBoxLayout;
         l->addLayout(row);
         auto poses = new QComboBox;
@@ -970,6 +1045,8 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             "Track position, rotation and size from this pose. Earlier keys stay unchanged.");
         row->addWidget(follow);
         auto pad = new PolygonPad(&editor);
+        pad->handles = handles;
+        pad->expansion = expansion->value() / 100;
         l->addWidget(pad, 0, Qt::AlignCenter);
         auto transforms = new QHBoxLayout;
         l->addLayout(transforms);
@@ -1008,6 +1085,21 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         l->addWidget(buttons);
         auto clear = buttons->addButton("Clear points", QDialogButtonBox::ActionRole);
+        auto smooth = buttons->addButton("Smooth all", QDialogButtonBox::ActionRole);
+        auto straight = buttons->addButton("Straight edges", QDialogButtonBox::ActionRole);
+        QObject::connect(smooth, &QPushButton::clicked, &editor, [&] {
+            if (pad->points.size() < 3) {
+                error->setText("Draw at least three points first.");
+                return;
+            }
+            pad->smooth();
+            pad->update();
+            error->clear();
+        });
+        QObject::connect(straight, &QPushButton::clicked, &editor, [&] {
+            pad->handles.clear();
+            pad->update();
+        });
         int active = 0;
         auto draft = maskKeys;
         draft.insert(0, polygon);
@@ -1035,6 +1127,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             VideoStyle test;
             test.mask = "Polygon";
             test.polygon = pad->points;
+            test.handles = pad->handles;
             test.validate();
             draft[active] = pad->points;
         };
@@ -1056,6 +1149,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
                 auto a = cropSettings();
                 a.mask = "Polygon";
                 a.polygon = draft.value(0);
+                a.handles = pad->handles;
                 for (auto it = draft.cbegin(); it != draft.cend() && it.key() <= active; ++it)
                     if (it.key())
                         a.maskKeys.insert(it.key(), it.value());
@@ -1122,6 +1216,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         });
         QObject::connect(clear, &QPushButton::clicked, &editor, [&] {
             pad->points.clear();
+            pad->handles.clear();
             pad->update();
         });
         QObject::connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
@@ -1135,6 +1230,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
                 test.maskKeys.remove(0);
                 test.validate();
                 polygon = test.polygon;
+                handles = pad->handles;
                 maskKeys = test.maskKeys;
                 mask->setCurrentText("Polygon");
                 editor.accept();

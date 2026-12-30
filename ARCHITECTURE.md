@@ -150,3 +150,11 @@ Schema 14 adds optional boolean inverted (true requires a mask) and featherKeys 
 The original appearance fields define the base. An optional extraMasks array holds one to three additional masks in processing order. A stack requires an explicit shape on every mask. Each additional entry requires an operation (Add, Subtract or Intersect) and a mask shape. Optional polygon, maskKeys, inverted, feather and featherKeys follow schema 14 rules. Nested stacks and non-mask properties are rejected. The editor evaluates each mask at the same clip percentage with its own key data.
 
 Each shape produces a cropped alpha plane after inversion and inward feathering. For normalized accumulated coverage A and incoming coverage B, Add uses max(A,B), Subtract uses A × (1 − B) and Intersect uses min(A,B). Chroma key and clip opacity apply to the combined coverage. The canvas outline shows the corresponding hard geometry. Projects with no additional masks keep their prior schema selection. Stacked .ozlook presets use version 4. The reader accepts up to 512 KiB.
+
+## Bézier masks in schema 16
+
+Base and additional masks accept optional expansion in the range −0.25 to 0.25. The offset is a fraction of the shorter crop dimension. A round-join stroke of twice the offset magnitude is united with or subtracted from the contour, clipped to the crop, then inverted if selected. Feathering and combination use that result. Large contractions can empty a mask.
+
+For Polygon, optional handles is an array with one pair of numbers per anchor, each in [−1, 1]. In normalized coordinates let v join the preceding anchor to the following one. The outgoing tangent offset is the first coefficient times v plus the second times v rotated 90 degrees. The incoming offset is its negative. A zero pair makes a corner. Smooth all sets each pair to [1/6, 0]. Coefficients are shared by all poses and evaluated against the interpolated anchors. Cubic curves may cross between anchors. The editor validates the anchor polygon and clips the resulting shape to the crop.
+
+Projects use schema 16 and appearance files use version 5 when any mask uses handles or a nonzero expansion. Earlier features retain their previous schema selection.

@@ -253,6 +253,34 @@ with tempfile.TemporaryDirectory() as temp:
     run('unpack', '--project', root / 'stack.ozmp', '--out', root / 'stack.ozm')
     restored = json.loads(run('inspect', '--project', root / 'stack.ozm'))
     assert restored['schemaVersion'] == 15 and restored['clips'][1]['appearance']['extraMasks'] == stack
+    handles = [[.16, 0]] * 4
+    curve = dict(**poly, handles=handles)
+    save([styled(**curve)])
+    run('validate', '--project', folder, code=2)
+    save([styled(**poly, extraMasks=[dict(**curve, operation='Add')])])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 16
+    for bad in [dict(expansion=.1), dict(mask='Ellipse', handles=handles),
+                dict(**curve, expansion=-.26), dict(**poly, handles=[]),
+                dict(**poly, handles=handles[:-1]),dict(**poly,handles=[[2,0]]*4),
+                dict(**poly, handles=[[0,'x']]*4)]:
+        save([styled(**bad)])
+        run('validate', '--project', folder, code=2)
+    shapes = {hard[10]}
+    for i,amount in enumerate([0,.04,-.04]):
+        save([clips[0], styled(**curve, expansion=amount)])
+        shapes.add(sequence('curve'+str(i))[10])
+    assert len(shapes)==4
+    extra = dict(**square, handles=handles, expansion=-.03, operation='Subtract')
+    save([clips[0],styled(**anim,handles=handles,expansion=.02,extraMasks=[extra])])
+    frames = sequence('animated-curve')
+    assert frames[0] != frames[10] != frames[-1]
+    run('package', '--project', folder, '--out', root / 'curve-mask.ozmp')
+    run('unpack', '--project', root / 'curve-mask.ozmp', '--out', root / 'curve-mask.ozm')
+    restored = json.loads(run('inspect', '--project', root / 'curve-mask.ozm'))
+    info = restored['clips'][1]['appearance']
+    assert restored['schemaVersion'] == 16 and info['handles'] == handles and info['extraMasks']==[extra]
+    print('PASS: cubic handles, expansion, animated masks, schema 16 and package')
     print('PASS: ordered mask operations, independent animation, schema 15 and package')
     print('PASS: inversion, animated feather, schema validation and package')
     print('PASS: animated mask, endpoint hold, spill suppression and package')

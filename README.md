@@ -4,11 +4,11 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-**Windows users** Install 2.10.0 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 2.11.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.10.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.10.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.11.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.11.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.10.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.11.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -43,6 +43,10 @@ In **Appearance**, choose a base **Shape**, then use **Add mask** to combine up 
 The editor applies each operation to the result so far. Use **Earlier** or **Later** to reorder the additional masks. Removing the base promotes the next mask. Use **Preview midpoint** to check the result together. The selected mask has its own polygon animation, tracking, inversion and feather keys. Crop, color and rotation affect the entire layer. Saving an appearance preset includes every mask.
 
 Choose **Draw polygon** to trace the first cropped frame before rotation. Click to add points in order, drag to move, right-click to remove or click near an edge to insert. Use 3–64 points without crossing edges. Set **feather** to soften the mask inward by up to half its shorter dimension. With no shape selected, feathering follows the crop rectangle.
+
+For a curved outline, choose **Smooth all** after drawing at least three points. Drag either gold handle to change the tangent and length of the mirrored pair. Ctrl-click an anchor to switch between a smooth join and a sharp corner. **Straight edges** removes all handles. Handle adjustments apply across the selected mask’s poses. Use the key selector to check them before saving.
+
+Use **Expansion** in Appearance to grow or shrink the selected shape by up to 25% of the shorter cropped dimension. The dashed outline in the polygon editor shows the original contour when expansion is nonzero. Inversion and feathering follow expansion. Check the midpoint preview, especially when shrinking narrow shapes.
 
 For a moving subject, draw a tight polygon around a textured area and choose **Track motion**. The tracker estimates position, rotation and uniform scale. It retries a wider area when the match is poor. Use clips from two frames to 30 seconds. Check the results for drift, especially around occlusion, cuts and sudden movements.
 

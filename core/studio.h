@@ -47,6 +47,37 @@ struct VideoKey {
     double spin = 0;
 };
 struct MaskData {
+    // Mirrored cubic controls in the local frame of the adjacent anchors.
+    QPolygonF handles{};
+    double expansion = 0;
+    bool curvedOrExpanded() const { return !handles.empty() || expansion != 0; }
+    static QPointF axis(const QPolygonF &points, int i) {
+        int n = int(points.size());
+        return points[(i + 1) % n] - points[(i + n - 1) % n];
+    }
+    static QPointF tangent(const QPolygonF &points, int i, QPointF weights) {
+        auto v = axis(points, i);
+        return v * weights.x() + QPointF(-v.y(), v.x()) * weights.y();
+    }
+    static QPainterPath contour(const QPolygonF &points, const QPolygonF &weights, QRectF box) {
+        QPainterPath path;
+        if (points.empty())
+            return path;
+        auto map = [&](QPointF p) {
+            return box.topLeft() + QPointF(p.x() * box.width(), p.y() * box.height());
+        };
+        path.moveTo(map(points.first()));
+        for (int i = 0; i < points.size(); ++i) {
+            int j = (i + 1) % int(points.size());
+            if (weights.empty())
+                path.lineTo(map(points[j]));
+            else
+                path.cubicTo(map(points[i] + tangent(points, i, weights[i])),
+                             map(points[j] - tangent(points, j, weights[j])), map(points[j]));
+        }
+        path.closeSubpath();
+        return path;
+    }
     QString operation = "Add", mask = "None";
     double feather = 0;
     QPolygonF polygon{};
@@ -58,6 +89,11 @@ struct MaskData {
 };
 struct VideoStyle : MaskData {
     QList<MaskData> extraMasks{};
+    bool usesCurves() const {
+        return curvedOrExpanded() ||
+               std::any_of(extraMasks.cbegin(), extraMasks.cend(),
+                           [](const MaskData &m) { return m.curvedOrExpanded(); });
+    }
     VideoStyle component(const MaskData &m) const {
         VideoStyle a;
         static_cast<MaskData &>(a) = m;
@@ -147,6 +183,12 @@ struct VideoStyle : MaskData {
                   "Invalid mask operation or shape");
             component(m).validate();
         }
+        check(expansion >= -.25 && expansion <= .25 && (expansion == 0 || mask != "None"),
+              "Choose a shape and use expansion between −25% and 25%.");
+        check(handles.empty() || (mask == "Polygon" && handles.size() == polygon.size()),
+              "Each anchor needs a handle pair.");
+        for (auto v : handles)
+            check(qAbs(v.x()) <= 1 && qAbs(v.y()) <= 1, "Invalid curve handle");
         check(!inverted || mask != "None", "Choose a mask before inverting it");
         check(featherKeys.size() <= 16, "Use up to 16 feather keys");
         for (auto it = featherKeys.cbegin(); it != featherKeys.cend(); ++it)
@@ -212,14 +254,7 @@ struct VideoStyle : MaskData {
     QPainterPath shape(QRectF box) const {
         QPainterPath path;
         if (mask == "Polygon") {
-            for (const auto &pt : polygon) {
-                auto q = box.topLeft() + QPointF(pt.x() * box.width(), pt.y() * box.height());
-                if (path.elementCount() == 0)
-                    path.moveTo(q);
-                else
-                    path.lineTo(q);
-            }
-            path.closeSubpath();
+            path = contour(polygon, handles, box);
         } else if (mask == "Ellipse")
             path.addEllipse(box);
         else if (mask == "Rounded") {
@@ -234,6 +269,18 @@ struct VideoStyle : MaskData {
             path.closeSubpath();
         } else
             path.addRect(box);
+        if (curvedOrExpanded()) {
+            if (expansion != 0) {
+                QPainterPathStroker pen;
+                pen.setJoinStyle(Qt::RoundJoin);
+                pen.setWidth(2 * qAbs(expansion) * qMin(box.width(), box.height()));
+                auto border = pen.createStroke(path);
+                path = expansion > 0 ? path.united(border) : path.subtracted(border);
+            }
+            QPainterPath cropPath;
+            cropPath.addRect(box);
+            return inverted ? cropPath.subtracted(path) : path.intersected(cropPath);
+        }
         if (inverted) {
             path.setFillRule(Qt::OddEvenFill);
             path.addRect(box);

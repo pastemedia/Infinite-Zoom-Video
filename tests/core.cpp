@@ -443,6 +443,27 @@ int main(int argc, char **argv) {
         fails([&] { VideoStyle::parse(look.json(), 14); });
         look.evaluateMasks(40);
         check(look.extraMasks.first().polygon == look.polygon, "Pose time mismatch");
+        VideoStyle curve;
+        curve.mask = "Polygon";
+        curve.polygon = {{.25, .25}, {.75, .25}, {.75, .75}, {.25, .75}};
+        QRectF box(0, 0, 200, 100);
+        auto plain = curve.shape(box);
+        curve.handles = {{.16, 0}, {.16, 0}, {.16, 0}, {.16, 0}};
+        check(curve.shape(box).contains({100, 21}) && !plain.contains({100, 21}), "Cubic edge");
+        curve.expansion = .05;
+        check(curve.shape(box).contains({100, 16}), "Positive expansion");
+        curve.expansion = -.1;
+        check(!curve.shape(box).contains({100, 25}) && curve.shape(box).contains({100, 50}),
+              "Negative expansion");
+        MaskData hole = curve;
+        hole.operation = "Subtract";
+        hole.expansion = -.2;
+        curve.extraMasks.append(hole);
+        curve.savePreset(preset);
+        check(VideoStyle::loadPreset(preset) == curve, "Curve preset round trip");
+        fails([&] { VideoStyle::parse(curve.json(), 15); });
+        curve.handles.removeLast();
+        fails([&] { curve.validate(); });
         writeFile(preset, "{}");
         fails([&] { VideoStyle::loadPreset(preset); });
         VideoLayer turn;
