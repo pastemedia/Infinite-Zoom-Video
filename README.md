@@ -1,6 +1,8 @@
-# Omega Infinite Zoom Studio 5.0.0 • Windows x64
+# Omega Infinite Zoom Studio 6.0.0 • Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-5.0.0-Windows-x64.msi) · [Source and documentation](https://github.com/pastemedia/Infinite-Zoom-Video/tree/main)
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-6.0.0-Windows-x64.msi) · [Source and documentation](https://github.com/pastemedia/Infinite-Zoom-Video/tree/main)
+
+Open Orbit and press Ctrl+Shift+L for four camera views. Journey includes editable plane meshes, nine-plane photo depth and motion recipes. Export includes ProRes 422, 8K ProRes and a transparent title and clip pass. The illustrated handbook opens from Help.
 
 Try Ctrl+Shift+L for spatial paths, motion presets and lens effects. Choose Journey for semantic masks and three-plane separation, and 8k-png for 8K sequences.
 
@@ -8,7 +10,7 @@ Press Ctrl+Shift+D to edit camera paths and speed ramps. Journey includes local 
 
 Open the Endless demo and press Ctrl+Shift+K. Choose Compare parallax and drag across the preview to compare the base camera and layered motion.
 
-Drop artwork on the start screen or browse six demo thumbnails. Follow scene cards on the timeline and hover over toolbar icons for keyboard shortcuts.
+Drop artwork on the start screen or browse seven demo thumbnails. Follow scene cards on the timeline and hover over toolbar icons for keyboard shortcuts.
 
 Choose **Open demo → Endless** and press Space. Press Ctrl+Shift+K for looping pan, zoom, roll and layered parallax. Try Spiral out to reverse the camera.
 
@@ -16,6 +18,6 @@ This per-user development installer for Windows 10 and 11 x64 includes the edito
 
 The PowerShell script is intended for CI only. It tests and removes the installed copy.
 
-**Skip 2.8.0** Its Windows editor fails to launch. Installing 5.0.0 upgrades that version directly.
+**Skip 2.8.0** Its Windows editor fails to launch. Installing 6.0.0 upgrades that version directly.
 
-Use 5.0.0 for both upgrades and new installations. The earlier installers are retained for upgrade regression tests. Version 1.0.0 can lose runtime files during an upgrade from 0.2.0.
+Use 6.0.0 for both upgrades and new installations. The earlier installers are retained for upgrade regression tests. Version 1.0.0 can lose runtime files during an upgrade from 0.2.0.
