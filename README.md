@@ -1,6 +1,8 @@
-# Omega Infinite Zoom Studio 6.0.0 • Windows x64
+# Omega Infinite Zoom Studio 6.0.1 • Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-6.0.0-Windows-x64.msi) · [Source and documentation](https://github.com/pastemedia/Infinite-Zoom-Video/tree/main)
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-6.0.1-Windows-x64.msi) · [Source and documentation](https://github.com/pastemedia/Infinite-Zoom-Video/tree/main)
+
+This maintenance release speeds up aperture blur and polygon feathering, tracks motion-blurred frame dependencies and protects unrelated files during history cleanup. [Verify the MSI checksum](OmegaZoom-6.0.1-Windows-x64.msi.sha256).
 
 Open Orbit and press Ctrl+Shift+L for four camera views. Journey includes editable plane meshes, nine-plane photo depth and motion recipes. Export includes ProRes 422, 8K ProRes and a transparent title and clip pass. The illustrated handbook opens from Help.
 
@@ -18,6 +20,6 @@ This per-user development installer for Windows 10 and 11 x64 includes the edito
 
 The PowerShell script is intended for CI only. It tests and removes the installed copy.
 
-**Skip 2.8.0** Its Windows editor fails to launch. Installing 6.0.0 upgrades that version directly.
+**Skip 2.8.0** Its Windows editor fails to launch. Installing 6.0.1 upgrades that version directly.
 
-Use 6.0.0 for both upgrades and new installations. The earlier installers are retained for upgrade regression tests. Version 1.0.0 can lose runtime files during an upgrade from 0.2.0.
+Use 6.0.1 for both upgrades and new installations. The earlier installers are retained for upgrade regression tests. Version 1.0.0 can lose runtime files during an upgrade from 0.2.0.
