@@ -5,7 +5,7 @@ $msi = (Resolve-Path $Installer).Path
 $expected = ((Get-Content "$msi.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $msi).Hash -ne $expected) { throw 'MSI checksum failed' }
 $root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
-$install = Join-Path $root '2.0.0'
+$install = Join-Path $root '2.1.0'
 $exe = Join-Path $install 'omegazoom.exe'
 if (Test-Path $root) { throw 'Test requires a fresh user profile' }
 $testDir = Join-Path $env:TEMP ('Omega-' + [Guid]::NewGuid())
@@ -140,6 +140,20 @@ try {
         [math]::Abs([double]$meta.format.duration - 10) -gt (1/30)) { throw 'MP4 verification failed' }
     Copy-Item "$testDir\review.mp4" .
     Write-Host 'PASS: 300-frame 1080p H.264 MP4 and 48 kHz AAC stereo mix'
+    # Reuse this runner's own H.264 footage to verify offline clip decoding.
+    $autoProject.schemaVersion = 7
+    $autoProject | Add-Member NoteProperty shutter 180
+    $autoProject | Add-Member NoteProperty video @{
+        uri='../review.mp4'; sha256=(Get-FileHash "$testDir\review.mp4").Hash.ToLowerInvariant()
+        first=2; last=22; trim=0.1; x=0.5; y=0.5; scale=0.45; opacity=0.9
+    }
+    $autoProject | ConvertTo-Json -Depth 40 | Set-Content $autoFile -Encoding utf8NoBOM
+    Invoke-Checked $exe 'package --project auto.ozm --out layers.ozmp'
+    Invoke-Checked $exe 'unpack --project layers.ozmp --out layers.ozm'
+    Invoke-Checked $exe 'validate --project layers.ozm'
+    Invoke-Checked $exe 'render --project layers.ozm --preset png-sequence --out layered'
+    if (@(Get-ChildItem "$testDir\layered" -Filter '*.png').Count -ne 24) { throw 'Video layer failed' }
+    Write-Host 'PASS: video layer, portable package and 180-degree motion blur'
     $backup = Join-Path $testDir 'omegazoom.saved'
     Move-Item $exe $backup
     Invoke-Checked msiexec.exe "/fa `"$msi`" /qn /norestart"
@@ -152,20 +166,20 @@ if ((Test-Path $exe) -or (Test-Path $shortcut) -or !(Test-Path "$testDir\reopene
 }
 Write-Host 'PASS: install, file hashes, shortcut, GUI, package, export, repair, uninstall and user data'
 
-foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0') {
+foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0') {
     $previous = Join-Path (Split-Path $msi) "OmegaZoom-$old-Windows-x64.msi"
     if (Test-Path $previous) {
         $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
         if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
         Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
-        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0') { Join-Path $root $old } else { $root }
+        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0') { Join-Path $root $old } else { $root }
         $oldExe = Join-Path $oldRoot 'omegazoom.exe'
         Invoke-Checked $oldExe "validate --project `"$oldRoot\examples\Five.ozm`""
         Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade-$old.log`""
         try {
             if (Test-Path $oldExe) { throw "Old version still present" }
             $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
-            if ($ver -ne '2.0.0') { throw "Unexpected upgraded version $ver" }
+            if ($ver -ne '2.1.0') { throw "Unexpected upgraded version $ver" }
             foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
                 $hash, $file = $line -split '  ',2
                 if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
@@ -175,6 +189,6 @@ foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0'
             Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
         }
         if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
-        Write-Host "PASS: $old to 2.0.0 upgrade and project preservation"
+        Write-Host "PASS: $old to 2.1.0 upgrade and project preservation"
     }
 }
