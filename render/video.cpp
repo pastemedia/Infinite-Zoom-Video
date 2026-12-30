@@ -109,7 +109,7 @@ QImage VideoReader::read(const VideoLayer &v, int fps, int n, QSize canvas, bool
     return current;
 }
 
-// Match a sparse, fixed first-frame template against each decoded frame.
+// Match a sparse, fixed anchor-frame template against each decoded frame.
 // Bounds prevent following a different object after a cut or leaving the crop.
 QMap<int, QPolygonF> trackPolygon(const VideoLayer &clip, int fps,
                                   const std::function<bool(int)> &progress) {
@@ -127,7 +127,14 @@ QMap<int, QPolygonF> trackPolygon(const VideoLayer &clip, int fps,
         auto crop = style.crop(image.size()).toAlignedRect().intersected(image.rect());
         return image.copy(crop).convertToFormat(QImage::Format_Grayscale8);
     };
-    auto first = read(0);
+    const auto prefix = style.maskKeys;
+    const int start = prefix.empty() ? 0 : prefix.lastKey();
+    const int anchor = qRound(span * start / 100.);
+    check(anchor < span, "Choose a key before the final frame.");
+    if (start)
+        style.polygon = prefix.last();
+    style.maskKeys.clear();
+    auto first = read(anchor);
     int w = first.width(), h = first.height();
     style.inverted = false;
     auto path = style.shape(QRectF(0, 0, w, h));
@@ -151,49 +158,95 @@ QMap<int, QPolygonF> trackPolygon(const VideoLayer &clip, int fps,
     int count = int(samples.size());
     check(count >= 20 && squares / count - (sum / count) * (sum / count) > 50,
           "Select a larger region with distinct texture.");
-    int n = qMin(16, span);
+    int n = std::min({16 - int(prefix.size()), 100 - start, span - anchor});
+    check(n > 0, "Choose an earlier key and leave room for tracking.");
     QMap<int, int> times;
     for (int k = 1; k <= n; ++k) {
-        int t = qRound(100. * k / n);
-        times.insert(qRound(span * t / 100.), t);
+        int t = start + qRound((100. - start) * k / n);
+        int frame = qRound(span * t / 100.);
+        if (frame > anchor)
+            times.insert(frame, t);
     }
-    QMap<int, QPolygonF> result;
-    QPoint offset;
-    for (int frame = 1; frame <= span; ++frame) {
-        if (progress && !progress(qRound(100. * (frame - 1) / span)))
+    auto result = prefix;
+    // Compare every pose to the same texture to limit accumulated drift.
+    const auto center = path.boundingRect().center();
+    struct Pose {
+        double x = 0, y = 0, angle = 0, scale = 1;
+    };
+    Pose previous;
+    auto transform = [&](Pose p) {
+        QTransform tr;
+        tr.translate(center.x() + p.x, center.y() + p.y);
+        tr.rotate(p.angle);
+        tr.scale(p.scale, p.scale);
+        tr.translate(-center.x(), -center.y());
+        return tr;
+    };
+    const auto pixels = QTransform::fromScale(w, h).map(style.polygon);
+    for (int frame = anchor + 1; frame <= span; ++frame) {
+        if (progress && !progress(qRound(100. * (frame - anchor - 1) / (span - anchor))))
             return {};
         auto image = read(frame);
         check(image.size() == first.size(), "Video dimensions changed");
-        auto data = image.constBits();
-        int stride = int(image.bytesPerLine());
-        int best = INT_MAX;
-        QPoint match;
-        for (int dy = -10; dy <= 10; ++dy)
-            for (int dx = -10; dx <= 10; ++dx) {
-                auto shift = offset + QPoint(dx, dy);
-                if (!image.rect().contains(bounds.translated(shift)))
-                    continue;
-                auto base = shift.y() * stride + shift.x();
-                int score = (dx * dx + dy * dy) * count / 24;
-                for (const auto &pt : std::as_const(samples)) {
-                    score += qAbs(pt.gray - data[base + pt.y * stride + pt.x]);
-                    if (score >= best)
-                        break;
-                }
-                if (score < best) {
-                    best = score;
-                    match = shift;
-                }
+        const auto data = image.constBits();
+        const int stride = int(image.bytesPerLine());
+        Pose best = previous;
+        int score = INT_MAX;
+        auto evaluate = [&](Pose p) {
+            if (p.scale < .45 || p.scale > 2.2)
+                return;
+            auto tr = transform(p);
+            auto a = tr.m11(), b = tr.m12(), tx = tr.dx(), ty = tr.dy();
+            int cost = 0;
+            for (const auto &pt : std::as_const(samples)) {
+                const double u = pt.x + .5, v = pt.y + .5;
+                int x = int(a * u - b * v + tx), y = int(b * u + a * v + ty);
+                if (x < 0 || x >= w || y < 0 || y >= h)
+                    return;
+                cost += qAbs(pt.gray - data[y * stride + x]);
+                if (cost >= score)
+                    return;
             }
-        check(best < 36 * count, "Tracking lost the subject at frame " + QString::number(frame) +
-                                     ". Try a tighter polygon or a shorter clip.");
-        offset = match;
+            for (const auto &vertex : pixels)
+                if (!QRectF(0, 0, w, h).contains(tr.map(vertex)))
+                    return;
+            score = cost;
+            best = p;
+        };
+        auto search = [&](int range, int step) {
+            auto origin = best;
+            for (int y = -range; y <= range; y += step)
+                for (int x = -range; x <= range; x += step)
+                    evaluate({origin.x + x, origin.y + y, origin.angle, origin.scale});
+        };
+        evaluate(previous);
+        search(10, 1);
+        if (score > count * 24) {
+            search(36, 3);
+            search(2, 1);
+        }
+        for (double step : {1., .5, .25}) {
+            if (score == 0)
+                break;
+            auto origin = best;
+            for (int y = -1; y <= 1; ++y)
+                for (int x = -1; x <= 1; ++x)
+                    for (int r = -2; r <= 2; ++r)
+                        for (int s = -2; s <= 2; ++s)
+                            evaluate({origin.x + x * step, origin.y + y * step,
+                                      origin.angle + r * 2 * step,
+                                      origin.scale * (1 + s * .02 * step)});
+        }
+        check(score < 36 * count,
+              QString("Lost subject at %1%. Add or correct a key near this point and track from there.")
+                  .arg(qRound(100. * frame / span)));
+        previous = best;
         if (times.contains(frame)) {
-            auto points = style.polygon;
-            points.translate(double(offset.x()) / w, double(offset.y()) / h);
-            result.insert(times.value(frame), points);
+            auto pose = QTransform::fromScale(1. / w, 1. / h).map(transform(best).map(pixels));
+            result.insert(times.value(frame), pose);
         }
     }
+    style = clip.style;
     style.maskKeys = result;
     style.validate();
     return result;

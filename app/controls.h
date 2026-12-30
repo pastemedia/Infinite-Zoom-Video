@@ -385,6 +385,8 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
 }
 class PolygonPad final : public QWidget {
     int drag = -1;
+    QPointF origin;
+    QPolygonF original;
     QRectF area() const { return QRectF(rect()).adjusted(10, 10, -10, -10); }
     QPointF screen(QPointF p) const {
         return area().topLeft() + QPointF(p.x() * area().width(), p.y() * area().height());
@@ -429,6 +431,13 @@ class PolygonPad final : public QWidget {
             }
             return;
         }
+        if (e->button() == Qt::LeftButton && e->modifiers().testFlag(Qt::ShiftModifier) &&
+            !points.empty()) {
+            drag = -2;
+            origin = unit(e->position());
+            original = points;
+            return;
+        }
         for (int i = 0; i < points.size(); ++i)
             if (QLineF(screen(points[i]), e->position()).length() < 9) {
                 if (e->button() == Qt::RightButton) {
@@ -461,6 +470,13 @@ class PolygonPad final : public QWidget {
         update();
     }
     void mouseMoveEvent(QMouseEvent *e) override {
+        if (drag == -2 && (e->buttons() & Qt::LeftButton)) {
+            auto delta = unit(e->position()) - origin;
+            auto box = original.boundingRect();
+            points = original.translated(qBound(-box.left(), delta.x(), 1 - box.right()),
+                                         qBound(-box.top(), delta.y(), 1 - box.bottom()));
+            update();
+        }
         if (drag >= 0 && drag < points.size() && (e->buttons() & Qt::LeftButton)) {
             points[drag] = unit(e->position());
             update();
@@ -565,7 +581,7 @@ inline void presetLibrary(QWidget *parent, const std::function<VideoStyle()> &cu
     dlg.exec();
 }
 inline QMap<int, QPolygonF> followMask(QWidget *parent, VideoLayer clip, int fps) {
-    QProgressDialog progress("Tracking from the first frame…", "Cancel", 0, 100, parent);
+    QProgressDialog progress("Tracking from the selected pose…", "Cancel", 0, 100, parent);
     progress.setWindowTitle("Follow polygon");
     progress.setAutoClose(false);
     progress.setAutoReset(false);
@@ -862,8 +878,9 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         QDialog editor(&d);
         editor.setWindowTitle("Polygon mask");
         auto l = new QVBoxLayout(&editor);
-        l->addWidget(new QLabel("Draw at 0%. Click edges to insert and right-click points to "
-                                "remove.\nAdd keys to animate. Drag matching points at each key."));
+        l->addWidget(
+            new QLabel("Draw at 0%. Click edges to insert and right-click points to "
+                       "remove.\nShift-drag to move the shape. Track from the selected pose."));
         auto row = new QHBoxLayout;
         l->addLayout(row);
         auto poses = new QComboBox;
@@ -879,11 +896,42 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         row->addWidget(drop);
         auto follow = new QPushButton("Track motion");
         follow->setToolTip(
-            "Follow a textured region from the start and generate editable polygon keys.");
+            "Track position, rotation and size from this pose. Earlier keys stay unchanged.");
         row->addWidget(follow);
         auto pad = new PolygonPad(&editor);
         l->addWidget(pad, 0, Qt::AlignCenter);
+        auto transforms = new QHBoxLayout;
+        l->addLayout(transforms);
         auto error = new QLabel;
+        auto adjust = [&](QString label, double angle, double scale) {
+            auto b = new QPushButton(label);
+            transforms->addWidget(b);
+            QObject::connect(b, &QPushButton::clicked, &editor, [=] {
+                if (pad->points.empty())
+                    return;
+                const double aspect = double(pad->source.width()) / pad->source.height();
+                const auto c = pad->points.boundingRect().center();
+                QTransform tr;
+                tr.translate(c.x(), c.y());
+                tr.scale(scale / aspect, scale);
+                tr.rotate(angle);
+                tr.scale(aspect, 1);
+                tr.translate(-c.x(), -c.y());
+                auto changed = tr.map(pad->points);
+                for (auto pt : changed)
+                    if (!QRectF(0, 0, 1, 1).contains(pt)) {
+                        error->setText("Move or shrink the shape to keep it inside the crop.");
+                        return;
+                    }
+                pad->points = changed;
+                pad->update();
+                error->clear();
+            });
+        };
+        adjust("Rotate −5°", -5, 1);
+        adjust("Rotate +5°", 5, 1);
+        adjust("Shrink", 0, 1 / 1.05);
+        adjust("Grow", 0, 1.05);
         error->setWordWrap(true);
         l->addWidget(error);
         auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -902,6 +950,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             pad->fixedVertices = draft.size() > 1;
             clear->setEnabled(!pad->fixedVertices);
             drop->setEnabled(t != 0);
+            follow->setEnabled(t < 100);
             add->setEnabled(draft.size() < 17);
             QSignalBlocker block(poses);
             poses->clear();
@@ -927,14 +976,18 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         QObject::connect(follow, &QPushButton::clicked, &editor, [&] {
             try {
                 record();
-                if (draft.size() > 1 &&
-                    QMessageBox::question(&editor, "Track motion",
-                                          "Replace the current polygon keys if tracking succeeds?") !=
+                if (draft.lastKey() > active &&
+                    QMessageBox::question(
+                        &editor, "Track motion",
+                        "Replace only the keys after the selected pose if tracking succeeds?") !=
                         QMessageBox::Yes)
                     return;
                 auto a = cropSettings();
                 a.mask = "Polygon";
                 a.polygon = draft.value(0);
+                for (auto it = draft.cbegin(); it != draft.cend() && it.key() <= active; ++it)
+                    if (it.key())
+                        a.maskKeys.insert(it.key(), it.value());
                 a.validate();
                 auto keys = track(&editor, a);
                 if (keys.empty()) {

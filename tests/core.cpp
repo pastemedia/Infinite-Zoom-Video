@@ -36,6 +36,48 @@ static void trackingTests(const QTemporaryDir &dir) {
     check(trackPolygon(clip, 24, [](int) { return false; }).empty(), "Cancel tracking");
     clip.style.polygon = {{.73, .1}, {.99, .1}, {.99, .9}, {.73, .9}};
     fails([&] { trackPolygon(clip, 24, {}); });
+    // A 24 px cut in the trajectory requires the wider recovery search.
+    for (int i = 0; i < 25; ++i) {
+        QImage frame(320, 180, QImage::Format_RGB32);
+        frame.fill(Qt::black);
+        QPainter painter(&frame);
+        painter.translate(130 + i + (i >= 12 ? 24 : 0), 90);
+        painter.rotate(i);
+        painter.scale(1 + i * .01, 1 + i * .01);
+        for (int y = -3; y < 3; ++y)
+            for (int x = -4; x < 4; ++x) {
+                int g = 35 + ((x + 4) * 113 + (y + 3) * 61 + x * y * 17 + 512) % 210;
+                painter.fillRect(10 * x, 10 * y, 10, 10, QColor(g, g, g));
+            }
+        painter.end();
+        check(frame.save(dir.filePath(QString("target%1.png").arg(i))), "Save tracking pattern");
+    }
+    clip.file = dir.filePath("rotation.webm");
+    check(QProcess::execute("ffmpeg",
+                            {"-v", "error", "-framerate", "24", "-i", dir.filePath("target%d.png"),
+                             "-c:v", "libvpx-vp9", "-deadline", "realtime", clip.file}) == 0,
+          "Encode rotating pattern");
+    clip.hash = digest(clip.file);
+    clip.last = 25;
+    clip.style.polygon = {{90. / 320, 60. / 180},
+                          {170. / 320, 60. / 180},
+                          {170. / 320, 120. / 180},
+                          {90. / 320, 120. / 180}};
+    keys = trackPolygon(clip, 24, {});
+    auto end = QTransform::fromScale(320, 180).map(keys.last());
+    auto edge = QLineF(end[0], end[1]);
+    check(qAbs(edge.length() - 99.2) < 4 && qAbs(edge.angle() - 336) < 3 &&
+              QLineF(end.boundingRect().center(), {178, 90}).length() < 3,
+          "Rotation, scale and recovery");
+    for (auto t : keys.keys())
+        if (t <= 50)
+            clip.style.maskKeys.insert(t, keys.value(t));
+    auto resumed = trackPolygon(clip, 24, {});
+    check(resumed.lastKey() == 100 && resumed.size() <= 16, "Resume tracking");
+    for (auto t : clip.style.maskKeys.keys())
+        check(resumed.value(t) == keys.value(t), "Earlier pose changed");
+    clip.style.maskKeys = keys;
+    fails([&] { trackPolygon(clip, 24, {}); });
 #else
     Q_UNUSED(dir)
 #endif

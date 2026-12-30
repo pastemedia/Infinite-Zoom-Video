@@ -1,3 +1,9 @@
+# 2.9.0 • Rotation, scale and tracking recovery
+
+- Track uniform size changes and rotation alongside translation, with wider searches for sudden jumps.
+- Resume from a corrected pose without replacing earlier keys.
+- Shift-drag a whole polygon, rotate it by five degrees or resize it in place.
+
 # 2.8.1 • Windows startup fix
 
 - Use 2.8.1 in place of 2.8.0 on Windows. The previous tracking worker imported two missing runtime symbols at startup.

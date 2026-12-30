@@ -4,11 +4,11 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-**Windows users** Install 2.8.1 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 2.9.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.8.1-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.8.1-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.9.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.9.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.8.1-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.9.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -40,7 +40,9 @@ Double-click a video strip and choose **Appearance**. Trim the source edges by p
 
 Choose **Draw polygon** to trace the first cropped frame before rotation. Click to add points in order, drag to move, right-click to remove or click near an edge to insert. Use 3–64 points without crossing edges. Set **feather** to soften the mask inward by up to half its shorter dimension. With no shape selected, feathering follows the crop rectangle.
 
-For a moving subject, draw a tight polygon around a textured area in the first frame, then choose **Track motion**. Use clips from two frames to 30 seconds long. Review the generated poses, drag vertices to correct drift, and accept the polygon and Appearance dialogs before saving the clip. Tracking asks before replacing existing polygon keys. Cancelling or losing the subject leaves those keys intact. Fast movement, occlusion, rotation and changes in size can require manual adjustments.
+For a moving subject, draw a tight polygon around a textured area and choose **Track motion**. The tracker estimates position, rotation and uniform scale. It retries a wider area when the match is poor. Use clips from two frames to 30 seconds. Check the results for drift, especially around occlusion, cuts and sudden movements.
+
+To correct a pose, select its key. Shift-drag to move the whole shape, drag individual vertices, or use **Rotate**, **Shrink** and **Grow**. To resume after losing the subject, select or add a key where the subject is visible, fit the polygon and choose **Track motion** there. Confirm replacement of later keys. Earlier keys and the selected pose stay fixed. Cancelling or failing to find a match leaves the draft intact. Accept the polygon and Appearance dialogs, then save the clip.
 
 Choose **Invert mask** to reveal the cropped picture outside the shape. Set the starting feather, then use **Feather keys** for up to 16 changes. Feather varies linearly and holds its final value. Use **−1** and **+1** to step through frames. The **Key** buttons jump across clip boundaries and motion, polygon (pink) and feather (blue) keys on all video layers.
 

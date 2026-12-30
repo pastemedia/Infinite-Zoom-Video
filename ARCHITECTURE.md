@@ -139,6 +139,8 @@ Version 2 .ozlook files use schema 13 appearance fields. Older features still sa
 
 ## Mask tracking and schema 14
 
-Tracking matches sparse grayscale samples from the initial cropped polygon on a proxy bounded by 320 × 240. Each frame searches up to ten pixels per axis from the previous translation. The worker returns ordinary schema 13 polygon keys. Tracking uses no external model and stores no tracking data beyond those editable poses.
+The tracker samples grayscale texture within the selected pose on a cropped proxy bounded by 320 × 240. Existing keys through the selected pose form a fixed prefix. Each new frame searches ten pixels per axis around the previous translation. Poor matches trigger a wider search at three-pixel intervals and a local refinement. Three successive passes refine translation, angle and uniform scale about the anchor bounds in pixel space. The template stays fixed to the selected frame. Scale is limited to 0.45–2.2 times the anchor size. Candidates that leave the crop are rejected.
+
+The worker returns the prefix plus new poses within the original 16-key budget. Cancellation and errors discard the result. The editor confirms replacement of later poses and keeps all edits local until accepted. The result uses ordinary schema 13 polygon keys and requires no model or new runtime dependency.
 
 Schema 14 adds optional boolean inverted (true requires a mask) and featherKeys to clip appearance. A nonempty array holds up to 16 entries with strictly increasing integer percent values from 1 to 100 and feather values from 0 to 0.5. Interpolation starts at the base feather at 0% and holds after the last key. Inversion complements the shape within the cropped rectangle. These features select .ozlook version 3. Other styles retain the earlier format when possible.
