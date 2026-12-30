@@ -100,7 +100,8 @@ def qualify(install, demo, evidence):
         screenshot = evidence / "editor.png"
         run("omegazoom", project, "--smoke-test", screenshot)
         width, height = struct.unpack(">II", screenshot.read_bytes()[16:24])
-        if width < 1900 or height < 1200:
+        # Qt can shrink the window to the editor minimum on small runner desktops.
+        if width < 910 * 1.5 or height < 630 * 1.5:
             raise ValueError(f"Unexpected scaled screenshot: {width} x {height}")
         output = Path(scratch) / "Export Ω.webm"
         start = time.monotonic()
