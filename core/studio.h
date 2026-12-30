@@ -31,6 +31,8 @@ struct Caption {
     int first = 0, last = 1;
     QString text;
     double height = .055, y = .84;
+    QString effect = "Static";
+    static QStringList effects() { return {"Static", "Fade", "Rise", "Pop", "Reveal"}; }
 };
 struct Audio {
     QString file, hash;
@@ -60,6 +62,8 @@ struct Project {
     void save(QString path) const;
     void validate() const;
 };
+Obj makeTemplate(const Project &);
+Project applyTemplate(const Project &, const Obj &);
 struct Pose {
     int index;
     double u;

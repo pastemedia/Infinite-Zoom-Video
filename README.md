@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.7.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.7.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.8.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.8.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.7.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-1.8.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -21,6 +21,16 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 7. **Ctrl+E** starts a separate worker. Use a fresh output filename for MP4 or WebM or a fresh directory name for PNG. Leave the scratch folder beside the output while exporting. Cancel preserves committed checkpoints. Reselect the same destination to resume a matching job.
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
+
+## Motion, captions and templates
+
+- Select a scene with a following scene and press **Ctrl+K**. Choose **Soft push**, **Drifting dissolve**, **Spiral entry** or **Snap zoom** and click **Load preset**. This replaces the move's keys, midpoint motion and blend. **Original move** restores the settings from when the dialog opened.
+- Select a curve and drag a dot horizontally to change its timing or vertically to change pan, zoom or angle. You can also type exact values. Select **Preview selected key** to see the nearest rendered frame with the current draft. **Save** commits the move as one undoable change.
+- Press **Ctrl+T** for captions. Choose **Static**, **Fade**, **Rise**, **Pop** or **Reveal** for each row. Animated captions require 1.8 or later. A project upgraded to schema 4 retains the previous manifest in a versioned backup.
+- Choose **Journey → Save route template** to create an .ozt file. It contains the active route's placements, masks, keyframes, transitions, timing, canvas settings and caption text. Review the text before sharing. The template omits media, file paths, scene-specific grading and edge-correction gains.
+- To reuse it, order the same number of scenes and choose **Journey → Apply route template**. The new route uses your artwork in order. Canvas, timing, direction and captions change across the project. Narration stays attached. Use Ctrl+Z to restore the previous project settings.
+
+Try the **Window** demo with **examples/Harbor.ozt** in the installation directory. The template has two slots, four animated captions and a spiral move.
 
 ## Create a journey automatically
 
@@ -116,6 +126,8 @@ build/release/omegazoom examples/Journey.ozm
 
 ```sh
 omegazoom align --project examples/Canal.ozm --step 1
+omegazoom template --project examples/Window.ozm --out Window.ozt
+omegazoom apply-template --project examples/Window.ozm --template examples/Harbor.ozt --out Harbor.ozmp
 omegazoom journey --project examples/Canal.ozm --out Automatic.ozmp
 omegazoom expand --project examples/Window.ozm --step 2 --out Expanded.ozmp
 omegazoom batch --project examples/Five.ozm --presets 720p-mp4,1080p-webm --all-routes --out deliveries

@@ -70,14 +70,23 @@ Obj Project::json(QString root) const {
         rs[i.key()] = list;
     }
     Arr titles;
-    for (auto &c : captions)
-        titles.append(Obj{
-            {"first", c.first}, {"last", c.last}, {"text", c.text}, {"height", c.height}, {"y", c.y}});
+    bool animated = false;
+    for (const auto &c : captions) {
+        Obj title{
+            {"first", c.first}, {"last", c.last}, {"text", c.text}, {"height", c.height}, {"y", c.y}};
+        if (c.effect != "Static") {
+            title["effect"] = c.effect;
+            animated = true;
+        }
+        titles.append(title);
+    }
     Obj sound;
     if (!audio.file.isEmpty())
         sound = {{"uri", ref(audio.file)}, {"sha256", audio.hash}, {"trim", audio.trim},
                  {"delay", audio.delay},   {"gain", audio.gain},   {"fade", audio.fade}};
-    return {{"schemaVersion", extended ? 3 : 2},
+    return {{"schemaVersion", animated   ? 4
+                              : extended ? 3
+                                         : 2},
             {"captions", titles},
             {"audio", sound},
             {"id", id},
@@ -99,9 +108,9 @@ void Project::validate() const {
           "Invalid route settings");
     check(captions.size() <= 1024, "Too many captions");
     for (auto &c : captions)
-        check(c.first >= 0 && c.last > c.first && c.last <= count() && !c.text.trimmed().isEmpty() &&
-                  c.text.size() <= 2048 && c.height >= .015 && c.height <= .18 && c.y >= .1 &&
-                  c.y <= .9,
+        check(Caption::effects().contains(c.effect) && c.first >= 0 && c.last > c.first &&
+                  c.last <= count() && !c.text.trimmed().isEmpty() && c.text.size() <= 2048 &&
+                  c.height >= .015 && c.height <= .18 && c.y >= .1 && c.y <= .9,
               "Caption outside project or invalid text settings");
     if (!audio.file.isEmpty())
         check(audio.file.endsWith(".wav", Qt::CaseInsensitive) && audio.trim >= 0 &&
@@ -164,7 +173,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 3, "Unsupported project format");
+    check(schema >= 1 && schema <= 4, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -179,8 +188,10 @@ Project Project::parse(const Obj &o, QDir d) {
     p.fps = o["fps"].toInt();
     for (auto title : o["captions"].toArray()) {
         auto c = title.toObject();
+        check(!c.contains("effect") || (schema >= 4 && c["effect"].isString()),
+              "Invalid caption effect");
         p.captions.append({c["first"].toInt(-1), c["last"].toInt(-1), c["text"].toString(),
-                           c["height"].toDouble(), c["y"].toDouble()});
+                           c["height"].toDouble(), c["y"].toDouble(), c["effect"].toString("Static")});
     }
     auto sound = o["audio"].toObject();
     if (!sound.empty()) {
@@ -224,7 +235,7 @@ Project Project::parse(const Obj &o, QDir d) {
             t.panY = v["panY"].toDouble();
             if (v.contains("quad")) {
                 auto q = v["quad"].toArray();
-                check(schema == 3 && q.size() == 4, "Invalid perspective data");
+                check(schema >= 3 && q.size() == 4, "Invalid perspective data");
                 for (auto pt : q) {
                     auto xy = pt.toArray();
                     check(xy.size() == 2 && xy[0].isDouble() && xy[1].isDouble(),
@@ -234,7 +245,7 @@ Project Project::parse(const Obj &o, QDir d) {
             }
             if (v.contains("seamStops")) {
                 auto gains = v["seamStops"].toArray();
-                check(schema == 3 && gains.size() == 3, "Invalid seam data");
+                check(schema >= 3 && gains.size() == 3, "Invalid seam data");
                 for (int i = 0; i < 3; i++) {
                     check(gains[i].isDouble(), "Invalid seam value");
                     t.seam[i] = gains[i].toDouble();
@@ -270,15 +281,61 @@ void Project::save(QString dir) const {
     check(bytes.size() <= 16777216, "Project exceeds the 16 MiB limit");
     if (QFile::exists(path)) {
         auto old = readFile(path);
-        if (QJsonDocument::fromJson(old).object()["schemaVersion"].toInt() == 1 &&
-            !QFile::exists(path + ".v1.bak"))
-            writeFile(path + ".v1.bak", old);
-        if (QJsonDocument::fromJson(old).object()["schemaVersion"].toInt() == 2 &&
-            QJsonDocument::fromJson(bytes).object()["schemaVersion"].toInt() == 3 &&
-            !QFile::exists(path + ".v2.bak"))
-            writeFile(path + ".v2.bak", old);
+        int version = QJsonDocument::fromJson(old).object()["schemaVersion"].toInt();
+        auto backup = path + QString(".v%1.bak").arg(version);
+        if (version >= 1 &&
+            version < QJsonDocument::fromJson(bytes).object()["schemaVersion"].toInt() &&
+            !QFile::exists(backup))
+            writeFile(backup, old);
         writeFile(path + ".bak", old);
     }
     writeFile(path, bytes);
+}
+
+Obj makeTemplate(const Project &p) {
+    p.validate();
+    auto json = p.json();
+    Arr moves;
+    for (auto value : json["routes"].toObject()[p.active].toArray()) {
+        auto move = value.toObject();
+        move.remove("scene");
+        move.remove("seamStops");
+        moves.append(move);
+    }
+    return {{"omegaTemplate", 1},   {"width", p.w},   {"height", p.h},  {"fps", p.fps},
+            {"seconds", p.seconds}, {"mode", p.mode}, {"moves", moves}, {"captions", json["captions"]}};
+}
+Project applyTemplate(const Project &source, const Obj &spec) {
+    check(spec["omegaTemplate"].toInt() == 1 && spec["moves"].isArray() && spec["captions"].isArray(),
+          "Invalid Omega template");
+    auto steps = source.routes.value(source.active);
+    auto moves = spec["moves"].toArray();
+    check(!steps.empty() && steps.size() == moves.size(),
+          QString("This template needs %1 ordered scenes.").arg(moves.size()));
+    Obj json = source.json();
+    json["schemaVersion"] = 4;
+    for (auto field : {"width", "height", "fps", "seconds", "mode", "captions"})
+        json[field] = spec[field];
+    Arr entries;
+    for (int i = 0; i < steps.size(); i++) {
+        auto move = moves.at(i).toObject();
+        move["scene"] = steps[i].scene;
+        move.remove("seamStops");
+        entries.append(move);
+    }
+    auto routes = json["routes"].toObject();
+    QString name = "Template";
+    for (int n = 2; routes.contains(name); n++)
+        name = QString("Template %1").arg(n);
+    routes[name] = entries;
+    json["routes"] = routes;
+    json["active"] = name;
+    auto result = Project::parse(json, QDir::current());
+    for (const auto &key : result.routes.keys()) {
+        result.active = key;
+        Route verify(result);
+    }
+    result.active = name;
+    return result;
 }
 } // namespace oz

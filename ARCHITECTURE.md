@@ -55,3 +55,11 @@ Automatic journeys compare adjacent isolated scene renders at a 960-pixel long e
 Expansion renders one isolated scene into a centered 75% inset. For each direction a regularized linear predictor estimates the continuation of luminance gradients. A seeded nearest-neighbor search scores 64 candidate patches using a four-pixel overlap and adjacent strip continuity. The editor quilts the borders in 16-pixel strips and publishes a PNG under a new name. The inserted step leads back into the original scene. All operations use existing schema fields.
 
 A batch validates route and preset choices before creating a new directory. Each job uses the normal render pipeline and an immutable project snapshot with the corresponding route active. Numeric route IDs keep user-supplied names out of paths. An atomic JSON report records progress. The queue stops on errors and cooperative cancellation.
+
+## Schema 4 and template version 1
+
+Caption effect defaults to Static. Fade, Rise, Pop and Reveal trigger schema 4 serialization. The entrance and exit envelopes use smoothstep over at most 0.4 seconds each, shortened for short captions. The interval still excludes the end frame. Older schemas retain their existing output when no caption uses an effect. The first save to a higher schema keeps a versioned backup of the previous manifest.
+
+The graph plots camera-key offsets against normalized move progress. Its cubic control points reproduce the renderer's smoothstep interpolation. Preview locates the corresponding project frame using the compiled route, including holds and direction. Presets expand to ordinary editable keys and blend settings.
+
+An .ozt JSON document has omegaTemplate set to 1, width, height, fps, seconds, mode, moves and captions. Each move uses the project step representation without a scene reference or seam gains. Applying a template assigns scene IDs by position from the destination route and validates all routes with the proposed global settings. It never resolves paths supplied by the template.

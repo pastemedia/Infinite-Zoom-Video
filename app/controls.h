@@ -1,5 +1,7 @@
 #pragma once
 #include "core/studio.h"
+#include "imagepipe.h"
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -8,6 +10,7 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -23,9 +26,8 @@ inline QDoubleSpinBox *number(double value, double lo, double hi, int decimals =
     return b;
 }
 class GridEditor : public QDialog {
-    QVBoxLayout *body = new QVBoxLayout(this);
-
   public:
+    QVBoxLayout *body = new QVBoxLayout(this);
     QTableWidget *table = new QTableWidget;
     std::function<void()> insert, apply;
     GridEditor(QWidget *parent, QString title, QString guide, QStringList columns) : QDialog(parent) {
@@ -74,15 +76,164 @@ class GridEditor : public QDialog {
         return i;
     }
 };
-inline bool motionDialog(QWidget *parent, Project &p, int index) {
+class KeyCurve final : public QWidget {
+    GridEditor &grid;
+    int drag = -1;
+    QRectF plot() const { return QRectF(rect()).adjusted(52, 18, -20, -26); }
+    double low() const { return channel == 3 ? 0 : channel == 4 ? -180 : -50; }
+    double high() const { return channel == 3 ? 4 : -low(); }
+    QPointF point(double percent, double value) const {
+        auto r = plot();
+        return {r.left() + percent * r.width() / 100,
+                r.bottom() - (value - low()) * r.height() / (high() - low())};
+    }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.fillRect(rect(), QColor("#101720"));
+        auto r = plot();
+        for (int i = 0; i <= 4; i++) {
+            auto x = point(i * 25, 0).x();
+            double y = r.top() + i * r.height() / 4;
+            p.setPen(QColor("#2c3947"));
+            p.drawLine(QPointF(x, r.top()), QPointF(x, r.bottom()));
+            p.drawLine(QPointF(r.left(), y), QPointF(r.right(), y));
+            p.setPen(QColor("#a1b6cb"));
+            p.drawText(QRectF(x - 19, r.bottom() + 4, 38, 20), Qt::AlignCenter,
+                       QString::number(i * 25) + "%");
+            p.drawText(QRectF(0, y - 10, 43, 20), Qt::AlignRight | Qt::AlignVCenter,
+                       QString::number(high() - i * (high() - low()) / 4));
+        }
+        QList<QPointF> points;
+        for (int i = 0; i < grid.table->rowCount(); ++i)
+            points << point(grid.value(i, 0), grid.value(i, channel));
+        auto sorted = points;
+        std::sort(sorted.begin(), sorted.end(), [](auto a, auto b) { return a.x() < b.x(); });
+        sorted << point(100, 0);
+        auto last = point(0, 0);
+        QPainterPath path(last);
+        for (auto pt : sorted) {
+            double delta = (pt.x() - last.x()) / 3;
+            path.cubicTo(last + QPointF(delta, 0), pt - QPointF(delta, 0), pt);
+            last = pt;
+        }
+        p.setPen(QPen(QColor("#54decb"), 2));
+        p.drawPath(path);
+        for (int i = 0; i < points.size(); i++) {
+            bool current = i == grid.table->currentRow();
+            p.setBrush(current ? QColor("#ffc26b") : QColor("#54decb"));
+            p.setPen(QPen(QColor("#101720"), 2));
+            p.drawEllipse(points[i], 7, 7);
+        }
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        if (e->button() != Qt::LeftButton)
+            return;
+        drag = -1;
+        double nearest = 14;
+        for (int i = 0; i < grid.table->rowCount(); i++) {
+            double distance =
+                QLineF(point(grid.value(i, 0), grid.value(i, channel)), e->position()).length();
+            if (distance < nearest) {
+                drag = i;
+                nearest = distance;
+            }
+        }
+        if (drag >= 0)
+            grid.table->setCurrentCell(drag, channel);
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (drag < 0 || drag >= grid.table->rowCount())
+            return;
+        auto r = plot();
+        auto set = [&](int col, double v) {
+            static_cast<QDoubleSpinBox *>(grid.table->cellWidget(drag, col))->setValue(v);
+        };
+        set(0, 100 * (e->position().x() - r.left()) / r.width());
+        set(channel, low() + (high() - low()) * (r.bottom() - e->position().y()) / r.height());
+    }
+    void mouseReleaseEvent(QMouseEvent *) override { drag = -1; }
+
+  public:
+    int channel = 3;
+    QPointF marker(int row) const { return point(grid.value(row, 0), grid.value(row, channel)); }
+    explicit KeyCurve(GridEditor &owner) : grid(owner) {
+        setMinimumSize(380, 188);
+        setAccessibleName("Camera key curve");
+        connect(grid.table, &QTableWidget::currentCellChanged, this, [this] { update(); });
+        connect(grid.table->model(), &QAbstractItemModel::rowsRemoved, this, [this] { update(); });
+    }
+};
+inline int keyFrame(const Project &p, const Route &r, int index, double position) {
+    double lo = r.ends[index] - r.moves[index], hi = r.ends[index];
+    auto frameAt = [&](double t) {
+        return p.count() * (p.mode == "Reverse" ? 1 - t : p.mode == "Ping-pong" ? t / 2 : t);
+    };
+    for (int i = 0; i < 24; ++i) {
+        double t = (lo + hi) * .5;
+        if (r.at(frameAt(t)).u < position)
+            lo = t;
+        else
+            hi = t;
+    }
+    return qBound(0, qRound(frameAt(lo)), p.count() - 1);
+}
+inline bool motionDialog(QWidget *parent, Project &p, int index, QString shot = {}) {
     GridEditor grid(
         parent, "Camera keyframes",
         "Place keys by percentage of the zoom move. Pan is a percentage of the scene. Each stop "
         "doubles magnification. Keys add to the base path and ease back to neutral at each portal.",
         {"Position %", "Pan X %", "Pan Y %", "Zoom stops", "Angle °"});
+    grid.resize(890, 570);
+    auto tools = new QHBoxLayout;
+    auto channel = new QComboBox;
+    channel->addItems({"Pan X %", "Pan Y %", "Zoom stops", "Angle °"});
+    channel->setCurrentIndex(2);
+    auto preset = new QComboBox;
+    preset->addItems({"Original move", "Soft push", "Drifting dissolve", "Spiral entry", "Snap zoom"});
+    auto applyPreset = new QPushButton("Load preset");
+    auto preview = new QPushButton("Preview selected key");
+    tools->addWidget(new QLabel("Curve"));
+    tools->addWidget(channel);
+    tools->addStretch();
+    tools->addWidget(preset);
+    tools->addWidget(applyPreset);
+    tools->addWidget(preview);
+    grid.body->insertLayout(1, tools);
+    auto panel = new QHBoxLayout;
+    auto curve = new KeyCurve(grid);
+    auto view = new QLabel("Select a key to preview");
+    view->setAlignment(Qt::AlignCenter);
+    view->setFixedSize(320, 180);
+    view->setStyleSheet("background:#101720");
+    panel->addWidget(curve, 1);
+    panel->addWidget(view);
+    grid.body->insertLayout(2, panel);
+    auto description = new QLabel;
+    grid.body->insertWidget(3, description);
+    const Step original = p.steps()[index];
+    auto refresh = [&] {
+        curve->update();
+        view->setText("Select a key to preview");
+        const auto &step = p.steps()[index];
+        description->setText(QString("%1 blend   ·   Drag a dot to adjust timing and value. Loading a "
+                                     "preset replaces keys, midpoint motion and blend.")
+                                 .arg(step.transition));
+    };
+    QObject::connect(channel, &QComboBox::currentIndexChanged, &grid, [&](int i) {
+        curve->channel = i + 1;
+        curve->update();
+    });
+    QObject::connect(grid.table->model(), &QAbstractItemModel::rowsRemoved, &grid, refresh);
+    QObject::connect(grid.table, &QTableWidget::currentCellChanged, &grid, refresh);
     auto add = [&](CameraKey k) {
-        grid.append({number(k.at * 100, .01, 99.99), number(k.dx * 100, -50, 50),
-                     number(k.dy * 100, -50, 50), number(k.stops, 0, 4), number(k.angle, -180, 180)});
+        int row = grid.append({number(k.at * 100, .01, 99.99), number(k.dx * 100, -50, 50),
+                               number(k.dy * 100, -50, 50), number(k.stops, 0, 4),
+                               number(k.angle, -180, 180)});
+        for (int j = 0; j < 5; ++j)
+            QObject::connect(static_cast<QDoubleSpinBox *>(grid.table->cellWidget(row, j)),
+                             &QDoubleSpinBox::valueChanged, &grid, refresh);
+        refresh();
     };
     for (auto k : p.steps()[index].keys)
         add(k);
@@ -110,6 +261,82 @@ inline bool motionDialog(QWidget *parent, Project &p, int index) {
         p.steps()[index].keys = keys;
         p.validate();
     };
+    QObject::connect(applyPreset, &QPushButton::clicked, &grid, [&] {
+        Step s = original;
+        if (preset->currentIndex()) {
+            s.keys.clear();
+            s.panX = s.panY = s.rotation = 0;
+            s.transition = "Feather";
+            s.feather = 28;
+        }
+        switch (preset->currentIndex()) {
+        case 1:
+            s.keys = {{.30, 0, 0, .06, 0}, {.70, 0, 0, .22, 0}};
+            break;
+        case 2:
+            s.transition = "Dissolve";
+            s.feather = 0;
+            s.keys = {{.28, -.015, .008, .14, 0}, {.72, .02, -.01, .23, 0}};
+            break;
+        case 3:
+            s.keys = {{.23, 0, 0, .25, -5}, {.56, 0, 0, .45, 8}, {.82, 0, 0, .18, 3}};
+            break;
+        case 4:
+            s.transition = "Hard";
+            s.feather = 0;
+            s.keys = {{.37, 0, 0, 0, 0}, {.51, 0, 0, .65, 0}, {.68, 0, 0, .15, 0}};
+            break;
+        }
+        p.steps()[index] = s;
+        grid.table->setRowCount(0);
+        for (auto key : s.keys)
+            add(key);
+        refresh();
+    });
+    QObject::connect(preview, &QPushButton::clicked, &grid, [&] {
+        try {
+            grid.apply();
+            const int row = grid.table->currentRow();
+            check(row >= 0, "Select a key first.");
+            const double position = grid.value(row, 0) / 100;
+            Route r(p);
+            check(index < r.ends.size(), "No outgoing move.");
+            int frame = keyFrame(p, r, index, position);
+            auto size = QSize(p.w, p.h).scaled(view->size(), Qt::KeepAspectRatio);
+            view->setPixmap(QPixmap::fromImage(ImagePipe::frame(p, frame, size)));
+            description->setText(
+                QString("Frame %1   ·   %2 blend   ·   Drag any dot to edit the selected curve.")
+                    .arg(frame)
+                    .arg(p.steps()[index].transition));
+        } catch (const std::exception &e) {
+            description->setText(e.what());
+        }
+    });
+    refresh();
+    if (!shot.isEmpty())
+        QTimer::singleShot(150, &grid, [&] {
+            preset->setCurrentIndex(3);
+            applyPreset->click();
+            auto start = curve->marker(1);
+            auto end = start + QPointF(8, -10);
+            auto send = [&](QEvent::Type type, QPointF pos, Qt::MouseButton button,
+                            Qt::MouseButtons buttons) {
+                QMouseEvent event(type, pos, curve->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+                QCoreApplication::sendEvent(curve, &event);
+            };
+            send(QEvent::MouseButtonPress, start, Qt::LeftButton, Qt::LeftButton);
+            send(QEvent::MouseMove, end, Qt::NoButton, Qt::LeftButton);
+            send(QEvent::MouseButtonRelease, end, Qt::LeftButton, Qt::NoButton);
+            if (grid.table->currentRow() != 1 || grid.value(1, 3) <= .45 || grid.value(1, 0) <= 56) {
+                grid.reject();
+                return;
+            }
+            preview->click();
+            if (!view->pixmap().isNull() && !QFileInfo::exists(shot) && grid.grab().save(shot))
+                grid.accept();
+            else
+                grid.reject();
+        });
     return grid.exec() == QDialog::Accepted;
 }
 inline bool captionDialog(QWidget *parent, Project &p, int frame) {
@@ -117,12 +344,17 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
                     QString("Frames are numbered from 0. End is exclusive. Double-click a text cell to "
                             "edit. The project has %1 frames.")
                         .arg(p.count()),
-                    {"Start", "End", "Size %", "Y %", "Caption"});
+                    {"Start", "End", "Size %", "Y %", "Caption", "Animation"});
     grid.resize(940, 410);
     auto add = [&](const Caption &c) {
         int i = grid.append({number(c.first, 0, p.count() - 1, 0), number(c.last, 1, p.count(), 0),
                              number(c.height * 100, 1.5, 18), number(c.y * 100, 10, 90)});
         grid.table->setItem(i, 4, new QTableWidgetItem(c.text));
+        auto effects = new QComboBox;
+        effects->addItems(Caption::effects());
+        effects->setCurrentText(c.effect);
+        effects->setAccessibleName("Caption animation");
+        grid.table->setCellWidget(i, 5, effects);
     };
     for (auto c : p.captions)
         add(c);
@@ -138,7 +370,8 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
         for (int i = 0; i < grid.table->rowCount(); i++)
             p.captions.append({int(grid.value(i, 0)), int(grid.value(i, 1)),
                                grid.table->item(i, 4)->text(), grid.value(i, 2) / 100,
-                               grid.value(i, 3) / 100});
+                               grid.value(i, 3) / 100,
+                               static_cast<QComboBox *>(grid.table->cellWidget(i, 5))->currentText()});
         p.validate();
     };
     return grid.exec() == QDialog::Accepted;

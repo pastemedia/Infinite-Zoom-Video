@@ -269,11 +269,46 @@ static void creationTests(const QTemporaryDir &d) {
     fails([&] { expandArtwork(solid, cancel); });
     fails([&] { planJourney(p, read, cancel); });
 }
+static void templateTests(const QTemporaryDir &d) {
+    auto p = Project::read("examples/Window.ozm");
+    auto dir = d.filePath("upgrade4.ozm");
+    p.save(dir);
+    auto old = readFile(dir + "/project.json");
+    p.captions = {{0, 45, "Harbor", .06, .8, "Rise"}};
+    p.steps()[0].keys = {{.4, 0, 0, .2, 5}};
+    p.save(dir);
+    check(p.json()["schemaVersion"].toInt() == 4 && readFile(dir + "/project.json.v3.bak") == old &&
+              Project::read(dir).json() == p.json(),
+          "Animated caption upgrade");
+    auto bad = p.json();
+    bad["schemaVersion"] = 3;
+    fails([&] { Project::parse(bad, QDir::current()); });
+    auto spec = makeTemplate(p);
+    auto bytes = QJsonDocument(spec).toJson();
+    check(!bytes.contains(".svg") && !bytes.contains("seamStops") && !bytes.contains("scene") &&
+              !bytes.contains("sha256"),
+          "Template excludes media");
+    auto target = Project::read("examples/Canal.ozm");
+    auto applied = applyTemplate(target, spec);
+    check(applied.active == "Template" &&
+              applied.steps().first().scene == target.steps().first().scene &&
+              applied.steps()[0].quad == p.steps()[0].quad && applied.steps()[0].keys.size() == 1 &&
+              applied.captions.first().effect == "Rise",
+          "Ordered template mapping");
+    check(applied.routes["main"].first().x == target.steps().first().x && target.captions.empty(),
+          "Original route");
+    auto copy = applyTemplate(applied, spec);
+    check(copy.active == "Template 2", "Template names");
+    fails([&] { applyTemplate(Project::read("examples/Five.ozm"), spec); });
+    p.captions[0].effect = "Unknown";
+    fails([&] { p.validate(); });
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QTemporaryDir d;
         check(d.isValid(), "temp");
+        templateTests(d);
         creationTests(d);
         cacheTests(d);
         perspectiveTests(d);

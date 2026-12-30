@@ -1,3 +1,9 @@
+# 1.8.0 • Motion and templates
+
+- Animate captions with Fade, Rise, Pop and Reveal. Preserve existing static captions and keep versioned migration backups.
+- Drag camera keys on four curves, load editable motion presets and preview selected frames.
+- Save and apply media-free route templates. Added Harbor.ozt, portable round-trip tests and installer upgrade coverage from 1.7.0.
+
 # 1.7.0 • Automatic journeys and batch export
 
 - Build an editable route from shared details and visual focus areas. Review the first frame and retain the original route.

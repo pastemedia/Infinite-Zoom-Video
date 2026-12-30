@@ -1,0 +1,26 @@
+{
+    "omegaTemplate": 1,
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "seconds": 8,
+    "mode": "Forward",
+    "moves": [
+        {
+            "x": 0.24,
+            "y": 0.22,
+            "scale": 0.49,
+            "quad": [[0.24,0.18],[0.73,0.22],[0.76,0.78],[0.21,0.81]],
+            "transition": "Feather",
+            "feather": 28,
+            "keys": [[0.23,0,0,0.25,-5],[0.56,0,0,0.45,8],[0.82,0,0,0.18,3]]
+        },
+        {"x":0.25,"y":0.25,"scale":0.5,"transition":"Hard","keys":[]}
+    ],
+    "captions": [
+        {"first":0,"last":55,"text":"Harbor light","height":0.068,"y":0.82,"effect":"Rise"},
+        {"first":60,"last":115,"text":"Beyond the window","height":0.048,"y":0.15,"effect":"Reveal"},
+        {"first":120,"last":175,"text":"Across the bay","height":0.052,"y":0.83,"effect":"Fade"},
+        {"first":180,"last":240,"text":"Homeward","height":0.062,"y":0.82,"effect":"Pop"}
+    ]
+}

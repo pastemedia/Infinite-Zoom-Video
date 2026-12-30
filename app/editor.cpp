@@ -1045,7 +1045,7 @@ class Editor : public QMainWindow {
         });
     }
     void inspectMove() {
-        if (row() < 0 || !canvas->editing) {
+        if (row() < 0 || (row() + 1 == steps().size() && project.mode != "Loop")) {
             note("Select a scene with an outgoing portal.");
             return;
         }
@@ -1058,20 +1058,7 @@ class Editor : public QMainWindow {
             auto &keys = steps()[i].keys;
             if (i < r.ends.size()) {
                 double t = keys.isEmpty() ? .5 : keys.first().at;
-                double lo = r.ends[i] - r.moves[i], hi = r.ends[i];
-                auto map = [&](double time) {
-                    return project.count() * (project.mode == "Reverse"     ? 1 - time
-                                              : project.mode == "Ping-pong" ? time / 2
-                                                                            : time);
-                };
-                for (int n = 0; n < 24; ++n) {
-                    double m = (lo + hi) / 2;
-                    if (r.at(map(m)).u < t)
-                        lo = m;
-                    else
-                        hi = m;
-                }
-                seek(qRound(map(lo)));
+                seek(keyFrame(project, r, i, t));
             }
         }
     }
@@ -1536,6 +1523,27 @@ class Editor : public QMainWindow {
         history(false);
         return project.json() == after;
     }
+    bool motionSmoke(QString shot) {
+        QTemporaryDir temp;
+        if (shot.isEmpty())
+            shot = temp.filePath("motion.png");
+        auto before = project.json();
+        auto draft = project;
+        if (draft.steps().size() < 2)
+            return false;
+        draft.captions = {{0, draft.count(), "Harbor light", .06, .8, "Rise"}};
+        if (!motionDialog(this, draft, 0, shot) || draft.steps().first().keys.size() != 3)
+            return false;
+        auto result = applyTemplate(project, makeTemplate(draft));
+        change([&] { project = result; }, true, 0);
+        auto after = project.json();
+        history(true);
+        if (project.json() != before)
+            return false;
+        history(false);
+        return QFileInfo::exists(shot) && after == project.json() &&
+               after["schemaVersion"].toInt() == 4;
+    }
     bool generationSmoke(QString shot) {
         QTemporaryDir tmp;
         if (shot.isEmpty())
@@ -1759,7 +1767,56 @@ class Editor : public QMainWindow {
         tools->addAction("Expand artwork…", this, [&] { generate(true); });
         tools->addAction("Batch export…", this, [&] { batchExport(); }, QKeySequence("Ctrl+Shift+E"));
         tools->addSeparator();
-        tools->addAction("Camera keyframes", this, [&] { inspectMove(); }, QKeySequence("Ctrl+K"));
+        tools->addAction("Save route template…", this, [&] {
+            if (steps().empty()) {
+                note("Import artwork first.");
+                return;
+            }
+            stop();
+            auto file = QFileDialog::getSaveFileName(this, "Save motion and captions without artwork",
+                                                     "Journey.ozt", "Omega template (*.ozt)");
+            if (file.isEmpty())
+                return;
+            if (!file.endsWith(".ozt", Qt::CaseInsensitive))
+                file += ".ozt";
+            guard([&] {
+                check(!QFileInfo::exists(file), "Choose a new template filename");
+                writeFile(file, QJsonDocument(makeTemplate(project)).toJson());
+                note("Saved template including caption text. Artwork and audio stay local.");
+            });
+        });
+        tools->addAction("Apply route template…", this, [&] {
+            if (steps().empty()) {
+                note("Import artwork first.");
+                return;
+            }
+            stop();
+            auto file = QFileDialog::getOpenFileName(this, "Apply template to ordered artwork", {},
+                                                     "Omega template (*.ozt)");
+            if (file.isEmpty())
+                return;
+            guard([&] {
+                auto draft = applyTemplate(project, QJsonDocument::fromJson(readFile(file)).object());
+                if (QMessageBox::question(
+                        this, "Apply template",
+                        QString(
+                            "Add a route for %1 scenes? This also updates the canvas, timing, "
+                            "direction and captions for all routes.\n\n%2 × %3   ·   %4 fps   ·   %5 s "
+                            "  ·   %6   ·   %7 captions\n\nUndo restores your previous settings.")
+                            .arg(steps().size())
+                            .arg(draft.w)
+                            .arg(draft.h)
+                            .arg(draft.fps)
+                            .arg(draft.seconds)
+                            .arg(draft.mode)
+                            .arg(draft.captions.size())) != QMessageBox::Yes)
+                    return;
+                change([&] { project = draft; }, true, 0);
+                seek(0);
+            });
+        });
+        tools->addAction(
+            "Camera keyframes and presets…", this, [&] { inspectMove(); }, QKeySequence("Ctrl+K"));
         tools->addAction("Route map", this, [&] { graph(); }, QKeySequence("Ctrl+G"));
         tools->addAction("Check project quality", this, [&] { review(); }, QKeySequence("Ctrl+R"));
         tools->addAction(
@@ -2064,7 +2121,7 @@ class Editor : public QMainWindow {
         field("Hold", 0, 3600, [&](double v) { steps()[row()].hold = v; });
         auto extra = new QVBoxLayout;
         form->addRow(extra);
-        button(extra, "Camera keyframes…", [&] { inspectMove(); });
+        button(extra, "Camera keyframes and presets…", [&] { inspectMove(); });
         button(extra, "Draw / reset mask", [&] {
             if (row() < 0)
                 return;
@@ -2283,9 +2340,9 @@ class Editor : public QMainWindow {
 };
 } // namespace oz
 int main(int argc, char **argv) {
-    if (argc > 1 &&
-        QStringList{"image-worker", "render", "align", "batch", "journey", "expand"}.contains(
-            QString::fromLocal8Bit(argv[1]))) {
+    if (argc > 1 && QStringList{"image-worker", "render", "align", "batch", "journey", "expand",
+                                "template", "apply-template"}
+                        .contains(QString::fromLocal8Bit(argv[1]))) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         QGuiApplication app(argc, argv);
         if (app.arguments().at(1) == "image-worker")
@@ -2334,6 +2391,9 @@ int main(int argc, char **argv) {
                          : 1);
         });
     }
+    if (app.arguments().value(2) == "--motion-test")
+        QTimer::singleShot(500, &editor,
+                           [&] { app.exit(editor.motionSmoke(app.arguments().value(3)) ? 0 : 1); });
     if (app.arguments().value(2) == "--journey-test")
         QTimer::singleShot(500, &editor,
                            [&] { app.exit(editor.generationSmoke(app.arguments().value(3)) ? 0 : 1); });

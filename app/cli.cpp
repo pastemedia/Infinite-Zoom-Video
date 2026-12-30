@@ -70,6 +70,22 @@ int cli(QStringList args) {
         auto p = Project::read(path);
         p.active = arg("route", p.active);
         Route route(p);
+        if (cmd == "template" || cmd == "apply-template") {
+            QString dest = arg("out");
+            check(!dest.isEmpty() && !QFileInfo::exists(dest), "Choose a new output file");
+            if (cmd == "template") {
+                check(dest.endsWith(".ozt", Qt::CaseInsensitive), "Choose a .ozt file");
+                writeFile(dest, QJsonDocument(makeTemplate(p)).toJson());
+            } else {
+                check(dest.endsWith(".ozmp", Qt::CaseInsensitive), "Choose a .ozmp file");
+                auto spec = QJsonDocument::fromJson(readFile(arg("template"))).object();
+                p = applyTemplate(p, spec);
+                status = 6;
+                bundle(p, dest);
+            }
+            info({{"output", dest}, {"steps", int(p.steps().size())}});
+            return 0;
+        }
         if (cmd == "inspect") {
             info(p.json());
             return 0;

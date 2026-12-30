@@ -478,6 +478,27 @@ static void titles(QImage &img, const Project &p, int frame) {
                                       qMax(rect.height() / 2 + img.height() * .04,
                                            img.height() * .96 - rect.height() / 2))});
         double margin = font.pixelSize() * .32;
+        if (c.effect != "Static") {
+            // Frame-relative envelopes keep even one-frame captions visible.
+            const double span = qMin(p.fps * .4, (c.last - c.first) * .5);
+            auto ease = [&](double age) {
+                double t = qMin(1., age / span);
+                return t * t * (3 - 2 * t);
+            };
+            double enter = ease(frame - c.first + 1), leave = ease(c.last - frame);
+            painter.setOpacity(leave * (c.effect == "Reveal" ? 1 : enter));
+            if (c.effect == "Rise")
+                painter.translate(0, (leave - enter) * qMin(img.height() * .07, font.pixelSize() * .9));
+            if (c.effect == "Pop") {
+                double scale = 1 - .33 * std::pow(1 - enter, 2) + .09 * std::sin(enter * 3.14159265);
+                painter.translate(rect.center());
+                painter.scale(scale, scale);
+                painter.translate(-rect.center());
+            }
+            if (c.effect == "Reveal")
+                painter.setClipRect(
+                    QRectF(rect.left() - margin, 0, (rect.width() + 2 * margin) * enter, img.height()));
+        }
         painter.setPen(Qt::NoPen);
         painter.setBrush(QColor(5, 10, 18, 190));
         painter.drawRoundedRect(rect.adjusted(-margin, -margin / 2, margin, margin / 2), margin,
