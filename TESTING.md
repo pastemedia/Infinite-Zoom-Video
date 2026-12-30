@@ -17,3 +17,15 @@ Before a release, repeat on clean Windows x64 installations. Include disconnecte
 ## Offline installer check
 
 See [Windows packaging](packaging/windows/README.md) for the native PowerShell test. Run it only on a disposable clean profile. The distribution workflow runs against the published MSI on the windows-x64 branch. The independent main branch workflow checks MSVC compatibility and does not create the distribution package.
+
+## Installed export qualification
+
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 1.0.1 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+
+Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders a 1080p WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
+
+For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
+
+```powershell
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\1.0.1" Journey
+```

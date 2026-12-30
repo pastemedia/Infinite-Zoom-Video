@@ -1,0 +1,50 @@
+name: Windows installed export qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tests/installed.py', '.github/workflows/qualification.yml']
+permissions:
+  contents: read
+jobs:
+  export:
+    strategy:
+      fail-fast: false
+      matrix:
+        demo: [Journey, InfiniteBook]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 53c95b7c48ccf9cf5ea1b88a80cc044ce53a74c4
+          path: distribution
+          sparse-checkout: |
+            OmegaZoom-1.0.1-Windows-x64.msi
+          sparse-checkout-cone-mode: false
+      - name: Verify MSI and exercise installed editor under a 4 GiB job limit
+        shell: pwsh
+        run: |
+          $msi = (Get-Item distribution/*.msi).FullName
+          if ((Get-FileHash $msi).Hash -ne '98ce879bf88bbda3a7792a858830d5a63525c4ddd08db99b976999dd4e889efa') {
+            throw 'Unexpected MSI checksum'
+          }
+          $root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
+          if (Test-Path $root) { throw 'Requires clean runner' }
+          function Invoke-Msi($operation) {
+            $p = Start-Process msiexec.exe -ArgumentList "$operation `"$msi`" /qn /norestart" -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "MSI $operation failed with $($p.ExitCode)" }
+          }
+          Invoke-Msi /i
+          try {
+            python tests/installed.py "$root\1.0.1" ${{ matrix.demo }}
+            if ($LASTEXITCODE) { throw 'Qualification failed' }
+          } finally {
+            Invoke-Msi /x
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-${{ matrix.demo }}
+          path: evidence/
