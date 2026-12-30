@@ -231,4 +231,204 @@ Alignment matchPortal(const QImage &parent, const QImage &child, const std::atom
     out.scale = double(f.w) / full.n;
     return out;
 }
+namespace {
+struct Landmark {
+    QPointF src, dst;
+};
+// Work on the parent rectified into child coordinates. This keeps the local
+// search radius independent of the size of the opening in the parent.
+std::vector<Landmark> features(const QImage &parent, const QImage &child, const Step &seed, int n,
+                               int radius, const std::atomic_bool &cancel) {
+    QImage warped(n + 2 * radius, n + 2 * radius, QImage::Format_RGB32);
+    warped.fill(Qt::black);
+    auto h = placement(seed, {1, 1});
+    {
+        QPainter p(&warped);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.setTransform(QTransform::fromScale(1. / parent.width(), 1. / parent.height()) * h.inverted() *
+                       QTransform::fromScale(n, n) * QTransform::fromTranslate(radius, radius));
+        p.drawImage(0, 0, parent);
+    }
+    auto gray = [](QImage image) {
+        image = image.convertToFormat(QImage::Format_Grayscale8);
+        return image;
+    };
+    auto a = gray(warped),
+         b = gray(child.scaled(n, n, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    std::vector<Landmark> pairs;
+    // Pick a corner with strong gradients in two directions per grid cell.
+    for (int row = 0; row < 10; row++)
+        for (int col = 0; col < 10; col++) {
+            if (cancel)
+                return {};
+            double best = 1500;
+            int x = 0, y = 0;
+            for (int v = 8 + (n - 16) * row / 10; v < 8 + (n - 16) * (row + 1) / 10; v += 2)
+                for (int u = 8 + (n - 16) * col / 10; u < 8 + (n - 16) * (col + 1) / 10; u += 2) {
+                    double xx = 0, yy = 0, xy = 0;
+                    for (int j = v - 3; j <= v + 3; j++)
+                        for (int i = u - 3; i <= u + 3; i++) {
+                            double dx = b.constScanLine(j)[i + 1] - b.constScanLine(j)[i - 1];
+                            double dy = b.constScanLine(j + 1)[i] - b.constScanLine(j - 1)[i];
+                            xx += dx * dx;
+                            yy += dy * dy;
+                            xy += dx * dy;
+                        }
+                    double score = (xx * yy - xy * xy) / (xx + yy + 1);
+                    if (score > best) {
+                        best = score;
+                        x = u;
+                        y = v;
+                    }
+                }
+            if (!x)
+                continue;
+            double patch[121], mean = 0, norm = 0;
+            for (int i = 0; i < 121; i++) {
+                patch[i] = b.constScanLine(y + i / 11 - 5)[x + i % 11 - 5];
+                mean += patch[i] / 121;
+            }
+            for (double &v : patch) {
+                v -= mean;
+                norm += v * v;
+            }
+            if (norm < 121 * 36)
+                continue;
+            int stride = 2 * radius + 1;
+            std::vector<double> scores(stride * stride);
+            double peak = -1;
+            int px = 0, py = 0;
+            for (int j = 0; j < stride; j++)
+                for (int i = 0; i < stride; i++) {
+                    double dot = 0, sum = 0, sq = 0;
+                    for (int l = 0; l < 11; l++) {
+                        auto line = a.constScanLine(y + j + l - 5) + x + i - 5;
+                        for (int k = 0; k < 11; k++) {
+                            int t = line[k];
+                            dot += patch[l * 11 + k] * t;
+                            sum += t;
+                            sq += t * t;
+                        }
+                    }
+                    double score = dot / std::sqrt(norm * qMax(1., sq - sum * sum / 121));
+                    scores[j * stride + i] = score;
+                    if (score > peak) {
+                        peak = score;
+                        px = i;
+                        py = j;
+                    }
+                }
+            if (peak < .78)
+                continue;
+            bool unique = true;
+            for (int j = 0; j < stride; j++)
+                for (int i = 0; i < stride; i++)
+                    if ((std::abs(i - px) > 3 || std::abs(j - py) > 3) &&
+                        scores[j * stride + i] > peak - .045)
+                        unique = false;
+            if (!unique)
+                continue;
+            auto src = QPointF(x + .5, y + .5) / n;
+            auto dst = src + QPointF(px - radius, py - radius) / n;
+            if (QRectF(0, 0, 1, 1).contains(h.map(dst)))
+                pairs.push_back({src, dst});
+        }
+    return pairs;
+}
+// Least squares fit in normalized coordinates with the last coefficient fixed at one.
+bool fitWarp(const std::vector<Landmark> &points, QTransform &h) {
+    double normal[8][9] = {};
+    for (auto p : points) {
+        double x = p.src.x(), y = p.src.y(), u = p.dst.x(), v = p.dst.y();
+        double rows[2][9] = {{x, y, 1, 0, 0, 0, -u * x, -u * y, u},
+                             {0, 0, 0, x, y, 1, -v * x, -v * y, v}};
+        for (auto &row : rows)
+            for (int i = 0; i < 8; i++)
+                for (int j = 0; j < 9; j++)
+                    normal[i][j] += row[i] * row[j];
+    }
+    for (int k = 0; k < 8; k++) {
+        int pivot = k;
+        for (int i = k + 1; i < 8; i++)
+            if (std::abs(normal[i][k]) > std::abs(normal[pivot][k]))
+                pivot = i;
+        if (std::abs(normal[pivot][k]) < 1e-10)
+            return false;
+        if (pivot != k)
+            std::swap(normal[pivot], normal[k]);
+        double divisor = normal[k][k];
+        for (auto &v : normal[k])
+            v /= divisor;
+        for (int i = 0; i < 8; i++)
+            if (i != k) {
+                double f = normal[i][k];
+                for (int j = k; j < 9; j++)
+                    normal[i][j] -= f * normal[k][j];
+            }
+    }
+    h = QTransform(normal[0][8], normal[3][8], normal[6][8], normal[1][8], normal[4][8], normal[7][8],
+                   normal[2][8], normal[5][8], 1);
+    return h.isInvertible();
+}
+} // namespace
+Registration registerPortal(const QImage &parent, const QImage &child, Step seed,
+                            const std::atomic_bool &cancel) {
+    Registration result;
+    auto reject = [](QString reason) {
+        Registration r;
+        r.reason = reason;
+        return r;
+    };
+    if (cancel)
+        return reject("Cancelled");
+    if (seed.quad.isEmpty()) {
+        auto crop = matchPortal(parent, child, cancel);
+        if (crop.accepted)
+            seed = crop.placement(seed);
+    }
+    for (int n : {192, 384}) {
+        auto points = features(parent, child, seed, n, n == 192 ? 22 : 6, cancel);
+        if (cancel)
+            return reject("Cancelled");
+        std::vector<Landmark> best;
+        QRandomGenerator rng(150);
+        for (int k = 0; k < 384 && points.size() >= 12; k++) {
+            std::vector<Landmark> subset;
+            for (int i = 0; i < 4; i++)
+                subset.push_back(points[rng.bounded(int(points.size()))]);
+            QTransform h;
+            if (!fitWarp(subset, h))
+                continue;
+            std::vector<Landmark> inliers;
+            for (auto pt : points)
+                if (QLineF(h.map(pt.src), pt.dst).length() * n < 2.2)
+                    inliers.push_back(pt);
+            if (inliers.size() > best.size())
+                best = std::move(inliers);
+        }
+        QTransform h;
+        if (best.size() < 12 || best.size() * 2 < points.size() || !fitWarp(best, h))
+            return reject("Too few consistent matches. Set approximate corners and reopen.");
+        auto map = placement(seed, {1, 1});
+        result = {};
+        int regions = 0;
+        for (auto pt : best) {
+            regions |= 1 << ((pt.src.x() > .5) + 2 * (pt.src.y() > .5));
+            result.child << pt.src;
+            result.parent << map.map(pt.dst);
+            result.error += QLineF(h.map(pt.src), pt.dst).length() * n;
+        }
+        result.error /= best.size();
+        if (regions != 15 || result.error > 1.25)
+            return reject("Matches are uneven or imprecise. Adjust manually.");
+        QPolygonF unit{{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        try {
+            result.quad = solvePortal(unit, (h * map).map(unit));
+        } catch (const std::exception &e) {
+            return reject(e.what());
+        }
+        seed.quad = result.quad;
+    }
+    return result;
+}
 } // namespace oz

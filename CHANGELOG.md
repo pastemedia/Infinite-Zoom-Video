@@ -1,3 +1,9 @@
+# 1.5.0 • Guided perspective alignment
+
+- Detect shared corners on the device, review matching points and fit a perspective placement in a single undoable edit.
+- Inspect color differences along the aperture with an edge map and compare the original and corrected values.
+- Keep the existing schema and renderer. Added synthetic skew tests, installed Canal registration checks and upgrade coverage from 1.4.0.
+
 # 1.4.0 • Perspective portals
 
 - Fit a child to a tilted opening with four corners or four pairs of corresponding landmarks.

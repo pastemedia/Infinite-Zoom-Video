@@ -3,6 +3,12 @@
 #include <atomic>
 
 namespace oz {
+struct Registration {
+    QPolygonF child, parent, quad;
+    double error = 0;
+    QString reason;
+};
+Registration registerPortal(const QImage &, const QImage &, Step, const std::atomic_bool &);
 struct Alignment {
     bool accepted = false;
     double x = 0, y = 0, scale = 0, correlation = 0;

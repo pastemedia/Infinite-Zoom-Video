@@ -78,6 +78,23 @@ static void alignmentTests() {
     };
     std::atomic_bool cancel(false);
     auto parent = artwork(13);
+    Step seed;
+    seed.quad = {{.2, .2}, {.8, .2}, {.8, .8}, {.2, .8}};
+    Step truth = seed;
+    truth.quad = {{.225, .18}, {.79, .225}, {.825, .805}, {.185, .78}};
+    QImage warped(parent.size(), parent.format());
+    warped.fill(Qt::black);
+    {
+        QPainter paint(&warped);
+        paint.setRenderHint(QPainter::SmoothPixmapTransform);
+        paint.setTransform(placement(truth, parent.size()).inverted());
+        paint.drawImage(0, 0, parent);
+    }
+    auto fit = registerPortal(parent, warped, seed, cancel);
+    check(fit.quad.size() == 4, "Feature fit: " + fit.reason);
+    for (int i = 0; i < 4; i++)
+        check(QLineF(fit.quad[i], truth.quad[i]).length() < .007, "Corner accuracy");
+    check(registerPortal(parent, artwork(33), seed, cancel).quad.isEmpty(), "Unrelated features");
     for (auto rect : {QRect(218, 162, 400, 400), QRect(0, 576, 384, 384), QRect(352, 70, 160, 160),
                       QRect(50, 20, 810, 810)}) {
         auto child =
@@ -160,6 +177,10 @@ static void perspectiveTests(const QTemporaryDir &d) {
     }
     fails([&] { seamCorrection(inconsistent, child, s); });
     s.seam = seamCorrection(parent, child, s);
+    auto report = edgeReport(parent, child, s);
+    check(report.count == 1792 && report.before > 15 && report.after < 1 &&
+              !qAlpha(report.heat.pixel(32, 32)),
+          "Edge diagnostics");
     p.save(folder);
     check(readFile(folder + "/project.json.v2.bak") == bytes &&
               Project::read(folder).json() == p.json() && p.json()["schemaVersion"].toInt() == 3,

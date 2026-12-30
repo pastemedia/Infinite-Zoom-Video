@@ -10,6 +10,7 @@ namespace oz {
 struct PortalPair {
     QImage parent, child;
     Alignment result;
+    Registration registration;
     QString error;
 };
 inline PortalPair analyzePair(Project p, int index, const std::atomic_bool &cancel, bool match = true) {
@@ -23,6 +24,8 @@ inline PortalPair analyzePair(Project p, int index, const std::atomic_bool &canc
         pair.child = ImagePipe::frame(isolatedScene(p, next), 0, size);
         if (match)
             pair.result = matchPortal(pair.parent, pair.child, cancel);
+        else
+            pair.registration = registerPortal(pair.parent, pair.child, p.steps()[index], cancel);
     } catch (const std::exception &e) {
         pair.error = QString::fromUtf8(e.what());
     }

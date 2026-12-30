@@ -350,12 +350,12 @@ static double linear(int v) {
     }();
     return values[v];
 }
-std::array<double, 3> seamCorrection(const QImage &parent, const QImage &child, const Step &step) {
+template <class Visit>
+static void visitBorder(const QImage &parent, const QImage &child, const Step &step, Visit visit) {
     check(!parent.isNull() && !child.isNull(), "Need both images to match color");
     if (!step.quad.isEmpty())
         validateQuad(step.quad);
     auto map = placement(step, {1, 1});
-    std::array<std::vector<double>, 3> samples;
     auto read = [](const QImage &im, QPointF pt) {
         const int x = qBound(0, int(pt.x() * im.width()), im.width() - 1);
         const int y = qBound(0, int(pt.y() * im.height()), im.height() - 1);
@@ -381,10 +381,16 @@ std::array<double, 3> seamCorrection(const QImage &parent, const QImage &child, 
                     continue;
             }
             auto a = read(parent, map.map(pt)), b = read(child, pt);
-            for (int i = 0; i < 3; i++)
-                if (qMin(a[i], b[i]) > 12 && qMax(a[i], b[i]) < 245)
-                    samples[i].push_back(std::log2(linear(a[i]) / linear(b[i])));
+            visit(x, y, a, b);
         }
+}
+std::array<double, 3> seamCorrection(const QImage &parent, const QImage &child, const Step &step) {
+    std::array<std::vector<double>, 3> samples;
+    visitBorder(parent, child, step, [&](int, int, auto a, auto b) {
+        for (int i = 0; i < 3; i++)
+            if (qMin(a[i], b[i]) > 12 && qMax(a[i], b[i]) < 245)
+                samples[i].push_back(std::log2(linear(a[i]) / linear(b[i])));
+    });
     std::array<double, 3> result{};
     int usable = 0;
     for (int i = 0; i < 3; i++) {
@@ -412,6 +418,31 @@ static int encoded(double v) {
         return a;
     }();
     return values[qRound(qBound(0., v, 1.) * 65535)];
+}
+EdgeReport edgeReport(const QImage &parent, const QImage &child, const Step &step) {
+    EdgeReport report;
+    report.heat = QImage(64, 64, QImage::Format_ARGB32);
+    report.heat.fill(Qt::transparent);
+    visitBorder(parent, child, step, [&](int x, int y, auto a, auto b) {
+        double before = 0, after = 0;
+        for (int i = 0; i < 3; i++) {
+            before += std::abs(a[i] - b[i]) / 3.;
+            int corrected = encoded(linear(b[i]) * std::exp2(step.seam[i]));
+            after += std::abs(a[i] - corrected) / 3.;
+        }
+        report.before += before;
+        report.after += after;
+        report.count++;
+        report.heat.setPixel(x, y,
+                             after < 12   ? qRgba(31, 222, 183, 140)
+                             : after < 32 ? qRgba(255, 187, 60, 190)
+                                          : qRgba(255, 58, 86, 210));
+    });
+    if (report.count) {
+        report.before /= report.count;
+        report.after /= report.count;
+    }
+    return report;
 }
 static QRgb mix(QRgb a, QRgb b, double t) {
     if (t >= 1)

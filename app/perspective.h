@@ -19,6 +19,15 @@ class PointBoard final : public QWidget {
         p.setRenderHints(QPainter::SmoothPixmapTransform | QPainter::Antialiasing);
         p.fillRect(rect(), QColor("#10161e"));
         p.drawImage(bounds(), image);
+        if (!heat.isNull()) {
+            p.setRenderHint(QPainter::SmoothPixmapTransform, false);
+            p.drawImage(bounds(), heat);
+        }
+        p.setPen(QPen(QColor("#10161e"), 1));
+        p.setBrush(QColor("#74fff0"));
+        for (auto point : features)
+            p.drawEllipse(pixel(point), 3, 3);
+        p.setBrush(Qt::NoBrush);
         QPolygonF poly;
         for (auto pt : pins)
             poly << pixel(pt);
@@ -63,7 +72,8 @@ class PointBoard final : public QWidget {
         setMinimumSize(320, 200);
         setCursor(Qt::CrossCursor);
     }
-    QPolygonF pins;
+    QPolygonF pins, features;
+    QImage heat;
     std::function<void()> changed;
 };
 inline std::optional<Step> reviewPerspective(QWidget *owner, Project p, int index,
@@ -85,6 +95,23 @@ inline std::optional<Step> reviewPerspective(QWidget *owner, Project p, int inde
     grid->addWidget(new QLabel("CHILD    /    Source"), 0, 1);
     grid->addWidget(parent, 1, 0);
     grid->addWidget(child, 1, 1);
+    const auto &fit = pair.registration;
+    auto detection = new QHBoxLayout;
+    layout->addLayout(detection);
+    auto suggest = new QPushButton("Fit matched points");
+    suggest->setEnabled(!fit.quad.isEmpty());
+    auto dots = new QCheckBox("Show points");
+    dots->setEnabled(suggest->isEnabled());
+    auto heat = new QCheckBox("Edge map");
+    detection->addWidget(suggest);
+    detection->addWidget(new QLabel(fit.quad.isEmpty()
+                                        ? fit.reason
+                                        : QString("%1 matches   •   %2 px mean error on 384 grid")
+                                              .arg(fit.child.size())
+                                              .arg(fit.error, 0, 'f', 2)),
+                         1);
+    detection->addWidget(dots);
+    detection->addWidget(heat);
     auto row = new QHBoxLayout;
     layout->addLayout(row);
     auto match = new QCheckBox("Match edge colors");
@@ -112,6 +139,11 @@ inline std::optional<Step> reviewPerspective(QWidget *owner, Project p, int inde
     auto render = new QPushButton;
     actions->addWidget(time);
     actions->addWidget(render);
+    auto metric = new QLabel;
+    metric->setWordWrap(true);
+    metric->setMinimumHeight(54);
+    metric->setTextFormat(Qt::RichText);
+    actions->addWidget(metric);
     actions->addStretch();
     auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     actions->addWidget(buttons);
@@ -121,6 +153,8 @@ inline std::optional<Step> reviewPerspective(QWidget *owner, Project p, int inde
         render->setText(QString("Preview at %1%").arg(time->value()));
         strength->setEnabled(match->isChecked());
         amount->setText(QString("%1%").arg(strength->value()));
+        child->heat = {};
+        metric->clear();
         bool valid = false;
         try {
             if (moved)
@@ -136,10 +170,24 @@ inline std::optional<Step> reviewPerspective(QWidget *owner, Project p, int inde
                                 .arg(draft.seam[0], 0, 'f', 2)
                                 .arg(draft.seam[1], 0, 'f', 2)
                                 .arg(draft.seam[2], 0, 'f', 2));
+            auto report = edgeReport(pair.parent, pair.child, draft);
+            if (heat->isChecked())
+                child->heat = report.heat;
+            metric->setText(report.count
+                                ? QString("Mean edge difference (0–255)    %1 → %2%3")
+                                      .arg(report.before, 0, 'f', 1)
+                                      .arg(report.after, 0, 'f', 1)
+                                      .arg(heat->isChecked()
+                                               ? "<br><span style='color:#54decb'>Low &lt;12</span>   "
+                                                 "·   <span style='color:#ffbf62'>Medium 12 to &lt;32</span>  "
+                                                 " ·   <span style='color:#ff758b'>High ≥32</span>"
+                                               : "")
+                                : QString("No edge samples in the current mask."));
             valid = true;
         } catch (const std::exception &e) {
             status->setText(e.what());
         }
+        child->update();
         render->setEnabled(valid);
         buttons->button(QDialogButtonBox::Ok)->setEnabled(valid);
     };
@@ -164,6 +212,20 @@ inline std::optional<Step> reviewPerspective(QWidget *owner, Project p, int inde
         strength->setValue(100);
         refresh();
     };
+    QObject::connect(heat, &QCheckBox::toggled, &dialog, refresh);
+    QObject::connect(dots, &QCheckBox::toggled, &dialog, [&](bool on) {
+        child->features = on ? fit.child : QPolygonF{};
+        parent->features = on ? fit.parent : QPolygonF{};
+        child->update();
+        parent->update();
+    });
+    QObject::connect(suggest, &QPushButton::clicked, &dialog, [&] {
+        parent->pins = fit.quad;
+        child->pins = unit;
+        parent->update();
+        dots->setChecked(true);
+        parent->changed();
+    });
     QObject::connect(reset, &QPushButton::clicked, &dialog, [&] { init(true); });
     QObject::connect(restore, &QPushButton::clicked, &dialog, [&] { init(false); });
     QObject::connect(match, &QCheckBox::clicked, &dialog, [&] {
@@ -191,16 +253,31 @@ inline std::optional<Step> reviewPerspective(QWidget *owner, Project p, int inde
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     init(false);
-    dialog.resize(920, 600);
+    dialog.resize(940, 660);
     if (!shot.isEmpty())
         QTimer::singleShot(100, &dialog, [&] {
-            parent->pins[0] += QPointF(.005, .005);
-            parent->changed();
-            if (match->isChecked())
+            heat->setChecked(true);
+            if (before.quad.isEmpty()) {
+                if (!suggest->isEnabled()) {
+                    qWarning() << fit.reason;
+                    dialog.reject();
+                    return;
+                }
+                suggest->click();
+            } else {
+                parent->pins[0] += QPointF(.005, .005);
+                parent->changed();
+                if (match->isChecked())
+                    match->click();
                 match->click();
-            match->click();
-            strength->setValue(90);
+                strength->setValue(90);
+            }
+            if (child->heat.isNull()) {
+                dialog.reject();
+                return;
+            }
             render->click();
+            dialog.layout()->activate();
             if (!preview->pixmap().isNull() && !QFileInfo::exists(shot) && dialog.grab().save(shot))
                 dialog.accept();
             else

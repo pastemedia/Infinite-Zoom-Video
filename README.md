@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.4.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.4.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.5.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.5.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.4.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-1.5.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -39,6 +39,14 @@ The matcher searches for the next scene as an upright crop approximately 8–95%
 4. **OK** applies the change in one undo step. **Restore** reloads the settings from when the dialog opened. **Use rectangle** clears corners and color correction and returns to the previous rectangular placement. Use this to resume editing the cyan rectangle or automatic crop matching.
 
 The editor supports moderate, upright perspective. It stores the solved corners and applied RGB gains. Reopening starts with pins at the solved corners. Source images stay intact. Projects using these features require version 1.4 or later. The first upgrade from schema 2 saves a copy of the earlier manifest in `project.json.v2.bak`.
+
+## Find matching points and inspect a seam
+
+Open **Canal**, select its first scene and press **Ctrl+Shift+P**. The editor compares the two isolated scenes locally. Choose **Show points** to see the matching details, then **Fit matched points** to try the suggested corners. Check the preview and click **OK** to apply. **Restore** returns to the original placement. The points and fit error describe the initial automatic suggestion, even after manual changes.
+
+The search starts with an existing four-corner placement or a detected rectangular crop. If crop detection fails, the current rectangle guides the search. For a tilted surface, set approximate corners, click **OK** and reopen the dialog to refine them. Strong tilt, repeated patterns, little shared detail and substantial rotations can prevent a useful match. Manual placement stays available.
+
+Enable **Edge map** to compare the parent and child along the inside of the aperture. Teal marks a mean absolute RGB difference below 12, amber marks 12 to under 32, and red marks 32 or more on a 0–255 scale. The numbers compare the uncorrected edge to the current color correction. They describe source differences before feathering, movement and deeper layers. Inspect the actual transition with **Preview**.
 
 ## Preview narration
 

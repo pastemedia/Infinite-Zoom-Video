@@ -74,6 +74,12 @@ struct Route {
 QPolygonF corners(const Step &);
 void validateQuad(const QPolygonF &);
 QPolygonF solvePortal(const QPolygonF &child, const QPolygonF &parent);
+struct EdgeReport {
+    QImage heat;
+    double before = 0, after = 0;
+    int count = 0;
+};
+EdgeReport edgeReport(const QImage &, const QImage &, const Step &);
 std::array<double, 3> seamCorrection(const QImage &, const QImage &, const Step &);
 QTransform placement(const Step &, QSize);
 QTransform camera(const Step &, QSize, double);

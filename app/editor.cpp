@@ -1200,6 +1200,7 @@ class Editor : public QMainWindow {
         if (steps().size() < 2 || !temp.isValid() || QFileInfo::exists(file))
             return false;
         auto before = project.json();
+        bool automatic = perspective && steps()[0].quad.isEmpty();
         alignPortal(file, perspective);
         QEventLoop loop;
         QTimer poll, deadline;
@@ -1213,7 +1214,9 @@ class Editor : public QMainWindow {
         loop.exec(QEventLoop::ExcludeUserInputEvents);
         auto after = project.json();
         if (before == after || !QFileInfo::exists(file) ||
-            (perspective ? (steps()[0].quad.size() != 4 || steps()[0].seam == std::array<double, 3>{})
+            (perspective ? (steps()[0].quad.size() != 4 ||
+                            (automatic ? QLineF(steps()[0].quad.first(), QPointF(.3, .2)).length() > .01
+                                       : steps()[0].seam == std::array<double, 3>{}))
                          : (steps()[0].transition != "Feather" || steps()[0].feather <= 0)))
             return false;
         history(true);

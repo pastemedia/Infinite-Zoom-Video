@@ -33,3 +33,9 @@ Overlay and difference show full canvases before masking. Midpoint preview uses 
 A route step may carry a quad of four normalized [x, y] pairs in clockwise order from top left. Its homography overrides x, y and scale, which remain the rectangle fallback. The camera inverts a moving quadrilateral with logarithmic zoom based on the square root of area. Endpoints cancel the child transform exactly. The editor solves four matching point pairs and stores the resulting corners. Validation rejects crossings, steep projections and areas outside 0.04–90.25% of the parent.
 
 Optional seamStops stores three RGB log2 gains within ±0.75. Matching samples the aperture border on a 64×64 grid, rejects clipped or inconsistent channels and requires at least two reliable channels. Gains adjust the incoming scene in linear light and smoothly reach zero at handoff. They are fixed until the editor recalculates them. Projects without either field serialize as schema 2. The first 2-to-3 save keeps project.json.v2.bak alongside the rolling backup.
+
+## Guided registration
+
+An isolated parent is rectified through the seed placement at 192 and 384 square analysis pixels. Each of 100 grid cells contributes at most one corner using the gradient structure tensor. Normalized patch correlation searches ±22 and ±6 pixels respectively, discarding ambiguous peaks. Deterministic four-point RANSAC estimates a homography, then a least-squares fit uses the consensus. Each pass requires at least 12 inliers, at least half the candidates, all four quadrants and mean residual at most 1.25 analysis pixels. The existing portal validator checks the result. Only accepted corners and color settings enter schema 3.
+
+Edge diagnostics share the color estimator's border sampling. They measure mean absolute sRGB channel differences across all sampled locations before and after applying the draft linear gains. Diagnostic overlays stay out of the render pipeline.
