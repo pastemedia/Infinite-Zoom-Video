@@ -4,11 +4,23 @@ Native C++20 / Qt 6 development build. Create an endless loop or a one-way camer
 
 ## Install on Windows x64
 
-**Windows users** Install 4.0.0 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 5.0.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-4.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-4.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-5.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-5.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-4.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-5.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+
+## What's new in 5.0
+
+Choose **Start a guided project** on the welcome screen, or load Endless and press **Ctrl+Shift+L**.
+
+- **Spatial paths** has independent Camera and Target tracks. Scrub to a time, click to insert a point, then drag it. Front controls XY, Top controls XZ and Side controls ZY. Perspective is a projection guide for the controls. The rig moves over parallel artwork planes. It does not import meshes. Use the camera preview to inspect the actual crop and parallax.
+- **Motion library** offers 59 animated choices and a reset. **Bézier graph** can move a group by time range. The linked channels retain their original spacing.
+- **Lens & weather** includes spiral, lens distortion, anamorphic stretch, shake damping, fog, rain, snow, dust, shafts of light and moving shade. Aperture disk uses the focus and aperture settings in the 3D camera tab. Motion and effects return to neutral at scene boundaries.
+- The left toolbar opens projects, camera controls, one-click endless loops, route connections, the layer stack, checks and queued exports. Drag from one node in **Route map** to another to build a connected route. **Journey → Split-screen cameras** combines the current route on the left with another on the right. Each view uses the middle half of its frame. Captions and video overlays span the whole output.
+- **Three-plane photo** uses local inference to create a background and two cutouts. **Select or remove subject** offers 20 categories, plus any detected object. Correct the mask before saving. Removal reconstructs hidden regions from nearby textures and may leave artifacts. **Generate intermediate scene** inserts a depth-guided blend of the parent crop and neural extension of the next scene. Use a rectangular portal between 1 and 90 percent. These tools write new packages and preserve the source artwork.
+- Select **60** under FPS before adding timed media. **8k-png** writes PNG sequences up to 7680 × 4320, including upright output. Square output is 5760 × 5760. It does not encode an 8K movie. Budget about 7.5 GiB per second at 60 fps for uncompressed 8K frames. Use a proxy for editing. Preview speed depends on the project and hardware.
+- **Help → Performance report** shows the actual preview backend, skips and cache use. An interrupted GUI session prompts a recovery reminder on next launch.
 
 ## Camera and workspace in 4.0
 
@@ -274,5 +286,5 @@ A job stores a snapshot, hashes and a checksum per committed PNG. A checkpoint c
 
 - 32 million pixels per raster, extended to 256 million for normal-orientation JPEGs with regional decoding. WebP files and portable assets have a 128 MiB limit. SVG uses a constrained 2 MiB subset with shapes, groups, paths and gradients. Convert text to paths. Scripts, embedded images, stylesheets and external references are rejected.
 - Canvas presets are 1920×1080, 1080×1920 and 1080 square. MP4 profiles fit the long edge to 3840, 1920 or 1280. WebM profiles fit the long edge to 3840, 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. The 2160p-webm preset needs considerable disk space for intermediate PNGs.
-- A route has up to 4096 steps. Each frame rebases to the current scene and renders visible children until the projected width falls below a pixel, with a safety ceiling of 256 levels. An illustrated loop works best with nested portals well below full size. Large rotation can reveal the backdrop. Review the rendered transition visually.
+- A route has up to 4096 steps. Each frame rebases to the current scene and renders visible children until the footprint becomes subpixel or a repeated cycle stops shrinking. An illustrated loop works best with nested portals well below full size. Large rotation can reveal the backdrop. Review the rendered transition visually.
 - This is a developer build. Installation, commercial redistribution, accessibility and low-memory targets still require qualification.

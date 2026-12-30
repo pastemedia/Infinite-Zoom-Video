@@ -1,7 +1,9 @@
+#include "atmosphere.h"
 #include "core/studio.h"
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QSvgRenderer>
+#include <optional>
 #include <webp/decode.h>
 namespace oz {
 static QByteArray svg(QString file) {
@@ -744,7 +746,17 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
     QImage background;
     QTransform boundary;
     QPainterPath apertureClip;
-    for (int depth = 0; depth < maxVisibleLevels; depth++) {
+    // Rebase at the current step. Repeated perspective cycles can converge
+    // to a line, so stop if a full cycle no longer changes the footprint.
+    double previous = std::numeric_limits<double>::infinity();
+    for (int depth = 0;; depth++) {
+        if (depth % steps.size() == 0) {
+            auto bounds = matrix.mapRect(canvas);
+            double extent = bounds.width() + bounds.height();
+            if (!std::isfinite(extent) || (previous - extent < .01 && depth > steps.size()))
+                break;
+            previous = extent;
+        }
         int i = (start + depth) % steps.size();
         const Step &s = steps[i];
         auto &scene = pr.scenes.constFind(s.scene).value();
@@ -768,7 +780,8 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                 auto model = matrix;
                 if (k >= 0 && r.endless.parallax && r.endless.depth[k] != 0)
                     model = r.endless.motion(size, phase, r.endless.depth[k]) * matrix;
-                if (!depth && k >= 0 && steps[start].rig != Rig{}) {
+                if (!depth && k >= 0 &&
+                    (steps[start].rig != Rig{} || steps[start].flight != Flight{})) {
                     double plane = steps[start].rig.v[Rig::Track] ? 0 : (r.endless.depth[k]);
                     model = r.endless.motion(size, phase, r.endless.depth[k]) * base *
                             lens(steps[start], size, u, plane) * end;
@@ -792,7 +805,16 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                 double plane = k < 0 ? 0 : r.endless.depth[k] * .5;
                 double radius = std::abs(plane - focus) * rig[Rig::Aperture] * size.width() / 95 *
                                 std::pow(std::sin(3.141592653589793 * u), 2);
-                if (radius > 1.1)
+                if (radius > 1.1 && steps[start].flight.fx[Flight::Bokeh] > 0) {
+                    // Thin-lens circle of confusion on parallel artwork planes.
+                    double D = 2. - .8 * plane, S = 2. - .8 * focus, F = .05;
+                    double stop = 1.2 + 10 * (1 - rig[Rig::Aperture]);
+                    double coc = F * F * std::abs(D - S) / (stop * D * (S - F));
+                    double blur = steps[start].flight.fx[Flight::Bokeh] * coc * size.width() / .072 *
+                                  std::pow(std::sin(3.141592653589793 * u), 2);
+                    if (blur >= 1)
+                        layer = apertureDisk(layer, blur, steps[start].flight.fx[Flight::Squeeze]);
+                } else if (radius > 1.1)
                     layer = layer
                                 .scaled(qMax(1, int(layer.width() / radius)),
                                         qMax(1, int(layer.height() / radius)), Qt::IgnoreAspectRatio,
@@ -845,7 +867,7 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
         if ((i + 1 == steps.size() && r.mode != "Loop") || (depth && s.transition == "Dissolve"))
             break;
         matrix = placement(s, size) * matrix;
-        if (matrix.mapRect(canvas).width() < 1)
+        if (matrix.mapRect(canvas).width() < 1 || matrix.mapRect(canvas).height() < 1)
             break;
         QPainterPath aperture;
         aperture.addRect(canvas);
@@ -902,17 +924,34 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
             }
         }
     }
+    if (steps[start].flight != Flight{})
+        atmosphere(out, steps[start].flight, u);
     return out;
 }
 QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize size) {
     // Center a four-sample shutter on the output time. Only moving artwork is exposed.
     QImage out;
+    std::optional<Route> secondary;
+    if (!pr.secondRoute.isEmpty() && pr.secondRoute != pr.active) {
+        auto copy = pr;
+        copy.active = pr.secondRoute;
+        secondary.emplace(copy);
+    }
     int samples = pr.shutter ? 4 : 1;
     for (int i = 0; i < samples; ++i) {
         double time = frame + ((i + .5) / samples - .5) * pr.shutter / 360.;
         if (time < 0 && pr.mode == "Loop")
             time += pr.count();
         auto sample = artwork(pr, r, qMax(0., time), size);
+        if (secondary) {
+            auto other = artwork(pr, *secondary, qMax(0., time), size);
+            auto left = sample.copy(size.width() / 4, 0, size.width() / 2, size.height());
+            QPainter split(&sample);
+            split.drawImage(0, 0, left);
+            auto right = QRect(size.width() / 2, 0, size.width() - size.width() / 2, size.height());
+            split.drawImage(right, other, right.translated(-size.width() / 4, 0));
+            split.end();
+        }
         if (!i) {
             out = sample;
             continue;
@@ -925,61 +964,79 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
                     dst[x] = mix(dst[x], src[x], 1. / (i + 1));
         }
     }
-    for (int i = 0; i < pr.clips.size(); ++i) {
-        const auto &v = pr.clips[i];
-        if (!v.active(int(frame)))
-            continue;
-        auto pose = v.at(frame);
-        // Decode at a fixed size so keyframes never restart a sequential decoder.
-        auto source = v;
-        for (const auto &k : v.motion)
-            source.scale = qMax(source.scale, k.scale);
-        auto layer = readers.at(i).read(source, pr.fps, int(frame) - v.first, size, cacheVideo);
-        const auto ease = [](double t) {
-            t = qBound(0., t, 1.);
-            return t * t * (3 - 2 * t);
-        };
-        double enter = 1, leave = 1;
-        if (v.transitionFrames) {
-            enter = ease((frame - v.first + .5) / v.transitionFrames);
-            leave = ease((v.last - frame - .5) / v.transitionFrames);
-        }
-        double amount = enter * leave;
-        QRectF box(QPointF(), QSizeF(layer.size()) * (pose.scale / source.scale));
-        box.moveCenter({size.width() * pose.x, size.height() * pose.y});
-        QPainter painter(&out);
-        painter.setOpacity(pose.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
-        auto style = v.style;
-        style.rotation += pose.spin;
-        style.evaluateMasks(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
-        if (style != VideoStyle{}) {
-            if (v.effect == "Zoom") {
-                auto c = box.center();
-                box.setSize(box.size() * (.65 + .35 * amount));
-                box.moveCenter(c);
+    if (pr.hasClip(int(frame)) || !pr.captions.empty()) {
+        auto composite = [&](QPainter &painter) {
+            for (int i = 0; i < pr.clips.size(); ++i) {
+                const auto &v = pr.clips[i];
+                if (!v.active(int(frame)))
+                    continue;
+                auto pose = v.at(frame);
+                // Decode at a fixed size so keyframes never restart a sequential decoder.
+                auto source = v;
+                for (const auto &k : v.motion)
+                    source.scale = qMax(source.scale, k.scale);
+                auto layer = readers.at(i).read(source, pr.fps, int(frame) - v.first, size, cacheVideo);
+                const auto ease = [](double t) {
+                    t = qBound(0., t, 1.);
+                    return t * t * (3 - 2 * t);
+                };
+                double enter = 1, leave = 1;
+                if (v.transitionFrames) {
+                    enter = ease((frame - v.first + .5) / v.transitionFrames);
+                    leave = ease((v.last - frame - .5) / v.transitionFrames);
+                }
+                double amount = enter * leave;
+                QRectF box(QPointF(), QSizeF(layer.size()) * (pose.scale / source.scale));
+                box.moveCenter({size.width() * pose.x, size.height() * pose.y});
+                painter.save();
+                auto restore = qScopeGuard([&] { painter.restore(); });
+                painter.setOpacity(pose.opacity *
+                                   ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
+                auto style = v.style;
+                style.rotation += pose.spin;
+                style.evaluateMasks(100. * (frame - v.first) / qMax(1, v.last - v.first - 1));
+                if (style != VideoStyle{}) {
+                    if (v.effect == "Zoom") {
+                        auto c = box.center();
+                        box.setSize(box.size() * (.65 + .35 * amount));
+                        box.moveCenter(c);
+                    }
+                    compositeVideo(painter, style, layer, box, enter, leave, v.effect, size);
+                    continue;
+                }
+                if (v.effect == "Wipe")
+                    painter.setClipRect(QRectF(box.left() + box.width() * (1 - leave), box.top(),
+                                               box.width() * amount, box.height()));
+                if (v.effect == "Slide")
+                    box.translate(
+                        (1 - enter) * (-box.right()) + (1 - leave) * (size.width() - box.left()), 0);
+                if (v.effect == "Zoom") {
+                    auto center = box.center();
+                    box.setSize(box.size() * (.65 + .35 * amount));
+                    box.moveCenter(center);
+                }
+                if (v.effect == "Zoom" || !v.motion.empty()) {
+                    painter.setRenderHint(QPainter::SmoothPixmapTransform);
+                    painter.drawImage(box, layer);
+                } else
+                    painter.drawImage(box.topLeft().toPoint(), layer);
             }
-            compositeVideo(painter, style, layer, box, enter, leave, v.effect, size);
-            continue;
+            if (!pr.captions.empty()) {
+                painter.save();
+                auto restore = qScopeGuard([&] { painter.restore(); });
+                paintCaptions(painter, size, pr.captions, pr.fps, qMin(pr.count() - 1, int(frame)));
+            }
+        };
+        if (acceleratedLayer) {
+            out = acceleratedLayer(size, [&](QPainter &painter) {
+                      painter.drawImage(0, 0, out);
+                      composite(painter);
+                  }).convertToFormat(QImage::Format_RGB32);
+            check(!out.isNull(), "GPU composition failed");
+        } else {
+            QPainter painter(&out);
+            composite(painter);
         }
-        if (v.effect == "Wipe")
-            painter.setClipRect(QRectF(box.left() + box.width() * (1 - leave), box.top(),
-                                       box.width() * amount, box.height()));
-        if (v.effect == "Slide")
-            box.translate((1 - enter) * (-box.right()) + (1 - leave) * (size.width() - box.left()), 0);
-        if (v.effect == "Zoom") {
-            auto center = box.center();
-            box.setSize(box.size() * (.65 + .35 * amount));
-            box.moveCenter(center);
-        }
-        if (v.effect == "Zoom" || !v.motion.empty()) {
-            painter.setRenderHint(QPainter::SmoothPixmapTransform);
-            painter.drawImage(box, layer);
-        } else
-            painter.drawImage(box.topLeft().toPoint(), layer);
-    }
-    if (!pr.captions.empty()) {
-        QPainter painter(&out);
-        paintCaptions(painter, size, pr.captions, pr.fps, qMin(pr.count() - 1, int(frame)));
     }
     out.setColorSpace(QColorSpace::SRgb);
     return out;

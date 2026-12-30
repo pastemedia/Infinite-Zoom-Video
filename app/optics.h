@@ -1,7 +1,10 @@
 #pragma once
 #include "controls.h"
+#include "flight.h"
 #include <QGridLayout>
+#include <QMessageBox>
 #include <QMouseEvent>
+#include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -114,7 +117,7 @@ class CurvePlot final : public QWidget {
 };
 
 inline bool optics(QWidget *parent, Project &project, int index, const QImage &source,
-                   QString shot = {}) {
+                   QString shot = {}, bool paths = false) {
     auto draft = project;
     auto &s = draft.steps()[index];
     QDialog d(parent);
@@ -156,11 +159,49 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
                                       "vertically to change acceleration."));
     auto plot = new CurvePlot(s);
     graphLayout->addWidget(plot, 1);
+    auto groupBar = new QHBoxLayout;
+    graphLayout->addLayout(groupBar);
+    auto from = new QSpinBox, to = new QSpinBox, delta = new QSpinBox;
+    from->setRange(0, 100);
+    to->setRange(0, 100);
+    to->setValue(100);
+    delta->setRange(-99, 99);
+    auto shift = new QPushButton("Move group");
+    groupBar->addWidget(new QLabel("From %"));
+    groupBar->addWidget(from);
+    groupBar->addWidget(new QLabel("Through %"));
+    groupBar->addWidget(to);
+    groupBar->addWidget(new QLabel("Shift %"));
+    groupBar->addWidget(delta);
+    groupBar->addWidget(shift);
+    QObject::connect(shift, &QPushButton::clicked, &d, [&] {
+        auto copy = s.keys;
+        double last = 0;
+        for (auto &k : copy) {
+            if (k.at >= from->value() / 100. && k.at <= to->value() / 100.)
+                k.at += delta->value() / 100.;
+            if (k.at <= last || k.at >= 1) {
+                QMessageBox::warning(&d, "Move group", "Keys must remain ordered and inside the move.");
+                return;
+            }
+            last = k.at;
+        }
+        s.keys = copy;
+        plot->update();
+        if (!copy.empty())
+            plot->changed(copy[plot->index].at);
+    });
     auto reset = new QPushButton("Flatten selected tangents");
     graphLayout->addWidget(reset);
     auto presets = new QWidget;
     tabs->addTab(presets, "Motion library");
-    auto cards = new QGridLayout(presets);
+    auto gallery = new QVBoxLayout(presets);
+    auto scroll = new QScrollArea;
+    auto shelf = new QWidget;
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(shelf);
+    gallery->addWidget(scroll);
+    auto cards = new QGridLayout(shelf);
     auto scrub = new QSlider(Qt::Horizontal);
     scrub->setRange(1, 999);
     scrub->setValue(500);
@@ -172,6 +213,11 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
     QTimer preview, animation;
     preview.setSingleShot(true);
     auto refresh = [&] { preview.start(100); };
+    flightPanel(tabs, s, scrub, refresh);
+    auto monitor = new QLabel;
+    monitor->setAlignment(Qt::AlignCenter);
+    monitor->setFixedSize(314, 180);
+    static_cast<QGridLayout *>(tabs->widget(4)->layout())->addWidget(monitor, 0, 3, Flight::Count, 1);
     QObject::connect(&preview, &QTimer::timeout, &d, [&] {
         try {
             auto size = QSize(project.w, project.h).scaled(510, 310, Qt::KeepAspectRatio);
@@ -187,6 +233,8 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
                 p.drawLine(x, 0, x, size.height());
             }
             view->setPixmap(QPixmap::fromImage(edited));
+            monitor->setPixmap(QPixmap::fromImage(
+                edited.scaled(monitor->size(), Qt::KeepAspectRatio, Qt::SmoothTransformation)));
         } catch (const std::exception &e) {
             view->setText(e.what());
         }
@@ -244,6 +292,11 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
     QStringList names = {"Orbit left", "Orbit right", "Dolly in",    "Crane up",
                          "Truck left", "Truck right", "Fly through", "Handheld",
                          "Focus pull", "Tilt up",     "Arc rise",    "Reset lens"};
+    QStringList families = {"Arc", "Truck", "Crane", "Fly", "Drift", "Swing", "Lift", "Handheld"};
+    for (auto &family : families)
+        for (auto direction : {"left", "right"})
+            for (auto speed : {"soft", "medium", "bold"})
+                names << family + " " + direction + " · " + speed;
     QList<Rig> styles;
     QList<QToolButton *> tiles;
     for (int i = 0; i < names.size(); i++) {
@@ -274,6 +327,30 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
             v[Rig::Crane] = -.27;
             v[Rig::Orbit] = .65;
         }
+        if (i >= 12) {
+            int n = i - 12, family = n / 6;
+            double strength = .28 + .22 * (n % 3), dir = (n / 3) % 2 ? 1 : -1;
+            v[Rig::Dolly] = .4 + .65 * strength;
+            v[Rig::Truck] = dir * strength * .32;
+            if (family == 0 || family == 5)
+                v[Rig::Orbit] = dir * strength;
+            if (family == 1)
+                v[Rig::Truck] = dir * strength;
+            if (family == 2 || family == 6)
+                v[Rig::Crane] = -strength * .7;
+            if (family == 3) {
+                v[Rig::Yaw] = dir * strength * .36;
+                v[Rig::Dolly] = 1;
+            }
+            if (family == 4)
+                v[Rig::Pitch] = strength * .25;
+            if (family == 5)
+                v[Rig::Crane] = strength * .4;
+            if (family == 6)
+                v[Rig::Orbit] = dir * strength * .65;
+            if (family == 7)
+                v[Rig::Shake] = strength;
+        }
         styles << style;
         auto b = new QToolButton;
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
@@ -296,6 +373,10 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
             return;
         double u = .5 - .5 * std::cos(++tick * .105);
         for (int i = 0; i < tiles.size(); i++) {
+            if (!tiles[i]->isVisibleTo(scroll) ||
+                !scroll->viewport()->rect().intersects(
+                    QRect(tiles[i]->mapTo(scroll->viewport(), QPoint()), tiles[i]->size())))
+                continue;
             auto sample = s;
             sample.rig = styles[i];
             QPixmap pic(thumb.size());
@@ -311,6 +392,8 @@ inline bool optics(QWidget *parent, Project &project, int index, const QImage &s
     refresh();
     if (!shot.isEmpty()) {
         tiles[10]->click();
+        if (paths)
+            tabs->setCurrentIndex(3);
         split->setValue(42);
         QTimer::singleShot(800, &d, [&] { d.done(d.grab().save(shot) ? 1 : 0); });
     }

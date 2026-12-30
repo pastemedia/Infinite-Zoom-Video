@@ -11,6 +11,7 @@ Project isolatedScene(const Project &source, int index) {
     single.scene = id;
     p.scenes = {{id, p.scenes.value(id)}};
     p.routes = {{p.active, {single}}};
+    p.secondRoute.clear();
     p.mode = "Forward";
     p.captions.clear();
     p.audio = {};

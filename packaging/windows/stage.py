@@ -37,6 +37,7 @@ def copy_binary(src, dest):
 
 
 copy_binary(extras/"onnxruntime.dll", stage)
+shutil.copy2("third_party/semantic/semantic.onnx", stage)
 shutil.copy2(ff.parent/"depth.onnx", stage)
 for file in (root/'omegazoom.exe', ff/'ffmpeg.exe', ff/'ffprobe.exe'):
     copy_binary(file, stage)
@@ -48,6 +49,7 @@ shutil.copytree('assets/fonts', stage/'fonts')
 shutil.copytree('examples', stage/'examples', ignore=shutil.ignore_patterns('*.py'))
 shutil.copytree(sdk/'share/licenses', stage/'licenses')
 shutil.copytree(extras/"licenses", stage/"licenses", dirs_exist_ok=True)
+shutil.copy2("third_party/semantic/LICENSE", stage/"licenses/TorchVision.txt")
 (stage/'licenses/miniaudio').mkdir(exist_ok=True)
 shutil.copy2('third_party/miniaudio/LICENSE', stage/'licenses/miniaudio/LICENSE')
 shutil.copy2(next((sdk/'share/icu').glob('*/LICENSE')), stage/'licenses/ICU.txt')

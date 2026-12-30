@@ -291,6 +291,7 @@ Obj Project::json(QString root) const {
         }
         a.append(item);
     }
+    bool cinema = fps == 60 || !secondRoute.isEmpty();
     bool spatial = false;
     bool ramped = false;
     bool extended = false;
@@ -339,6 +340,20 @@ Obj Project::json(QString root) const {
             if (p.ramp) {
                 item["ramp"] = p.ramp;
                 ramped = true;
+            }
+            if (p.flight != Flight{}) {
+                cinema = true;
+                auto curve = [](const Flight::Path &path) {
+                    Arr a;
+                    for (auto it = path.begin(); it != path.end(); ++it)
+                        a.append(Arr{it.key(), it.value()[0], it.value()[1], it.value()[2]});
+                    return a;
+                };
+                Arr fx;
+                for (double d : p.flight.fx)
+                    fx.append(d);
+                item["flight"] =
+                    Obj{{"eye", curve(p.flight.eye)}, {"aim", curve(p.flight.aim)}, {"effects", fx}};
             }
             if (p.rig != Rig{}) {
                 Arr lens;
@@ -479,13 +494,18 @@ Obj Project::json(QString root) const {
     }
     if (layered)
         result["clips"] = layers;
+    if (cinema)
+        result["schemaVersion"] = 21;
+    if (!secondRoute.isEmpty())
+        result["secondRoute"] = secondRoute;
     return result;
 }
 void Project::validate() const {
+    check(secondRoute.isEmpty() || routes.contains(secondRoute), "Missing second camera route");
     check(shutter == 0 || shutter == 90 || shutter == 180 || shutter == 360,
           "Unsupported shutter angle");
     check(!id.isEmpty() && w >= 64 && w <= 3840 && h >= 64 && h <= 3840 && w * h <= 8294400 &&
-              (fps == 24 || fps == 25 || fps == 30) && seconds >= 1 && seconds <= 3600,
+              (fps == 24 || fps == 25 || fps == 30 || fps == 60) && seconds >= 1 && seconds <= 3600,
           "Invalid canvas or timing");
     check(clips.size() <= VideoLayer::limit, "Use up to four video layers");
     for (const auto &video : clips) {
@@ -561,6 +581,17 @@ void Project::validate() const {
                       (p.mask.size() >= 3 && p.mask.size() <= 64 && p.mask.boundingRect().isValid() &&
                        p.mask.containsPoint({.5, .5}, Qt::OddEvenFill)),
                   "Invalid polygon");
+            for (auto path : {&p.flight.eye, &p.flight.aim}) {
+                check(path->size() <= 64, "Too many spatial keys");
+                for (auto it = path->begin(); it != path->end(); ++it) {
+                    check(it.key() > 0 && it.key() < 1000, "Invalid path time");
+                    for (double d : it.value())
+                        check(qAbs(d) <= 1, "Invalid path coordinate");
+                }
+            }
+            for (int n = 0; n < Flight::Count; n++)
+                check(p.flight.fx[n] >= (n <= Flight::Squeeze ? -1. : 0.) && p.flight.fx[n] <= 1,
+                      "Invalid effect");
             for (double d : p.rig.v)
                 check(qAbs(d) <= 1, "Invalid lens control");
             check(p.portals.size() <= 8, "At most eight side portals");
@@ -603,12 +634,16 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 20, "Unsupported project format");
+    check(schema >= 1 && schema <= 21, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
     Project p;
     p.routes.clear();
+    if (o.contains("secondRoute")) {
+        check(schema >= 21 && o["secondRoute"].isString(), "Invalid second route");
+        p.secondRoute = o["secondRoute"].toString();
+    }
     p.id = o["id"].toString();
     p.active = o["active"].toString();
     p.mode = o["mode"].toString();
@@ -736,6 +771,24 @@ Project Project::parse(const Obj &o, QDir d) {
                 check(schema >= 19 && v["ramp"].isDouble(), "Invalid speed ramp");
                 t.ramp = v["ramp"].toDouble();
             }
+            if (v.contains("flight")) {
+                auto obj = v["flight"].toObject();
+                auto fx = obj["effects"].toArray();
+                check(schema >= 21 && fx.size() == Flight::Count, "Invalid camera effects");
+                for (int j = 0; j < Flight::Count; j++)
+                    t.flight.fx[j] = fx[j].toDouble(2);
+                auto readPath = [&](QString name, Flight::Path &path) {
+                    check(obj[name].isArray(), "Invalid path");
+                    for (auto key : obj[name].toArray()) {
+                        auto a = key.toArray();
+                        int n = a.at(0).toInt();
+                        check(a.size() == 4 && !path.contains(n), "Invalid spatial key");
+                        path.insert(n, {a[1].toDouble(2), a[2].toDouble(2), a[3].toDouble(2)});
+                    }
+                };
+                readPath("eye", t.flight.eye);
+                readPath("aim", t.flight.aim);
+            }
             if (v.contains("rig")) {
                 auto values = v["rig"].toArray();
                 check(schema >= 20 && values.size() == Rig::Count, "Invalid camera rig");
@@ -860,10 +913,12 @@ Project applyTemplate(const Project &source, const Obj &spec) {
         if (move.contains("ramp"))
             json["schemaVersion"] = qMax(19, json["schemaVersion"].toInt());
         if (move.contains("rig"))
-            json["schemaVersion"] = 20;
+            json["schemaVersion"] = qMax(20, json["schemaVersion"].toInt());
         for (auto val : move["keys"].toArray())
             if (val.toArray().size() == 13)
-                json["schemaVersion"] = 20;
+                json["schemaVersion"] = qMax(20, json["schemaVersion"].toInt());
+        if (move.contains("flight") || json["fps"].toInt() == 60)
+            json["schemaVersion"] = 21;
         move.remove("portals");
         move["scene"] = steps[i].scene;
         move.remove("seamStops");

@@ -435,6 +435,14 @@ struct Rig {
     std::array<double, Count> v{};
     bool operator==(const Rig &) const = default;
 };
+struct Flight {
+    enum { Spiral, Distortion, Squeeze, Stabilize, Fog, Dust, Rain, Snow, Rays, Shade, Bokeh, Count };
+    std::array<double, Count> fx{};
+    using Path = QMap<int, std::array<double, 3>>;
+    Path eye, aim;
+    bool operator==(const Flight &) const = default;
+    static std::array<double, 3> sample(const Path &path, double u);
+};
 struct Step {
     QString scene;
     double x = .33, y = .33, r = .34, weight = 0, hold = 0, rotation = 0, feather = 0;
@@ -445,6 +453,7 @@ struct Step {
     QList<CameraKey> keys;
     double ramp = 0;
     Rig rig;
+    Flight flight;
     QList<Portal> portals;
 };
 struct EndlessCamera {
@@ -458,6 +467,7 @@ struct EndlessCamera {
 };
 struct Project {
     EndlessCamera endless;
+    QString secondRoute;
     QString id = uuid(), active = "main", mode = "Forward";
     int w = 1920, h = 1080, fps = 30, seconds = 30;
     QMap<QString, Scene> scenes;
@@ -510,7 +520,7 @@ QTransform placement(const Step &, QSize);
 QTransform camera(const Step &, QSize, double);
 QTransform lens(const Step &, QSize, double, double plane = 0);
 CameraKey poseKey(const Step &, double);
-inline constexpr int maxVisibleLevels = 256;
+
 QString digest(QString);
 void writeFile(QString, QByteArray);
 QByteArray readFile(QString, qint64 limit = 16777216);

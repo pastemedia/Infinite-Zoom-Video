@@ -8,10 +8,12 @@
 
 namespace oz {
 // Run only in a short-lived CLI worker. The model and runtime are application assets.
-inline QImage relativeDepth(const QImage &source) {
+inline QImage relativeDepth(const QImage &source, int category = 0) {
     auto root = QCoreApplication::applicationDirPath() + "/";
-    auto file = root + "depth.onnx";
-    check(digest(file) == "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d",
+    auto file = root + (category ? "semantic.onnx" : "depth.onnx");
+    check(digest(file) == (category
+                               ? "ba519d9ad9e390994347a710ad3dedb1763cb97b7e3afc47bc1e6b4e01e0aecc"
+                               : "fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d"),
           "Missing or modified depth model");
     QLibrary lib(root +
 #ifdef Q_OS_WIN
@@ -54,6 +56,8 @@ inline QImage relativeDepth(const QImage &source) {
     call(api->CreateSession(env, QFileInfo(file).filesystemFilePath().c_str(), options, &session));
     QSize size = source.size().scaled(518, 518, Qt::KeepAspectRatio);
     int w = qMax(56, qRound(size.width() / 14.) * 14), h = qMax(56, qRound(size.height() / 14.) * 14);
+    if (category)
+        w = h = 384;
     auto sample = source.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                       .convertToFormat(QImage::Format_RGB888);
     QVector<float> channels(w * h * 3);
@@ -67,7 +71,7 @@ inline QImage relativeDepth(const QImage &source) {
     call(api->CreateCpuMemoryInfo(OrtArenaAllocator, OrtMemTypeDefault, &memory));
     call(api->CreateTensorWithDataAsOrtValue(memory, channels.data(), channels.size() * sizeof(float),
                                              dims, 4, ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT, &input));
-    const char *in = "pixel_values", *out = "predicted_depth";
+    const char *in = "pixel_values", *out = category ? "classes" : "predicted_depth";
     call(api->Run(session, nullptr, &in, &input, 1, &out, 1, &output));
     call(api->GetTensorTypeAndShape(output, &shape));
     size_t count = 0;
@@ -75,6 +79,19 @@ inline QImage relativeDepth(const QImage &source) {
     check(count == size_t(w * h), "Unexpected depth output");
     void *data = nullptr;
     call(api->GetTensorMutableData(output, &data));
+    if (category) {
+        auto labels = static_cast<const uchar *>(data);
+        QImage mask(w, h, QImage::Format_Grayscale8);
+        int hits = 0;
+        for (int i = 0; i < w * h; i++) {
+            bool selected = category == 21 ? labels[i] != 0 : labels[i] == category;
+            mask.scanLine(i / w)[i % w] = selected ? 255 : 0;
+            hits += selected;
+        }
+        check(hits > 0 && hits < w * h,
+              "No distinct subject of this class found. Try another category or depth estimation.");
+        return mask.scaled(source.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
     auto values = static_cast<float *>(data);
     QVector<float> sorted(values, values + count);
     for (float v : sorted)
@@ -92,7 +109,7 @@ inline QImage relativeDepth(const QImage &source) {
 
 // Fill the exposed background with the closest visible colors at reduced resolution.
 inline void depthRoute(Project &p, int index, const QImage &input, const QString &folder, int cutoff,
-                       QImage map = {}) {
+                       QImage map = {}, bool remove = false, bool multi = false) {
     if (map.isNull())
         map = relativeDepth(input);
     auto fg = input.convertToFormat(QImage::Format_ARGB32);
@@ -144,12 +161,45 @@ inline void depthRoute(Project &p, int index, const QImage &input, const QString
     }
     Scene layer;
     layer.file = folder + "/Background.png";
-    layer.overlays << folder + "/Foreground.png";
-    check(bg.save(layer.file) && fg.save(layer.overlays.first()), "Cannot write depth layers");
+    if (multi && !remove) {
+        // Split the selected subject at its median relative distance.
+        auto far = fg.copy();
+        QVector<int> bins(256);
+        int count = 0;
+        for (int y = 0; y < fg.height(); y++)
+            for (int x = 0; x < fg.width(); x++)
+                if (qAlpha(fg.pixel(x, y)) > 127) {
+                    bins[map.constScanLine(y)[x]]++;
+                    count++;
+                }
+        int pivot = 0, n = 0;
+        while (pivot < 255 && (n += bins[pivot]) < count / 2)
+            pivot++;
+        for (int y = 0; y < fg.height(); y++) {
+            auto f = reinterpret_cast<QRgb *>(far.scanLine(y)),
+                 a = reinterpret_cast<QRgb *>(fg.scanLine(y));
+            for (int x = 0; x < fg.width(); x++) {
+                if (map.constScanLine(y)[x] >= pivot)
+                    f[x] = 0;
+                else
+                    a[x] = 0;
+            }
+        }
+        layer.overlays << folder + "/Middle.png";
+        check(far.save(layer.overlays.last()), "Cannot save midground");
+    }
+    if (!remove)
+        layer.overlays << folder + "/Foreground.png";
+    check(bg.save(layer.file) && (remove || fg.save(layer.overlays.last())),
+          "Cannot write depth layers");
     layer.hash = digest(layer.file);
     p.scenes.insert(layer.id, layer);
     auto route = p.steps();
     route[index].scene = layer.id;
+    if (remove) {
+        addRoute(p, "Clean plate", route);
+        return;
+    }
     p.mode = "Loop";
     if (!p.endless.parallax)
         p.endless.parallax = 1;

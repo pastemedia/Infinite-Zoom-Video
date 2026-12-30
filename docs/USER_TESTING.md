@@ -6,7 +6,7 @@ Use [the offline form](Moderator.html) for the 4.0 camera session. Prepare a one
 
 ## Setup
 
-Use a disposable local account, the 4.0.0 offline installer and a new writable project folder with 12 GiB free. Use the packaged demos. Record the screen size, Windows scaling, build and input method. Ask for consent before taking notes or recording. Use a participant code and avoid personal files. Do not demonstrate the editor first.
+Use a disposable local account, the 5.0.0 offline installer and a new writable project folder with 12 GiB free. Use the packaged demos. Record the screen size, Windows scaling, build and input method. Ask for consent before taking notes or recording. Use a participant code and avoid personal files. Do not demonstrate the editor first.
 
 Read aloud “We are testing the software. You can stop at any time. Please describe what you expect to happen as you work. If something looks uncertain, tell me what you would do next.”
 

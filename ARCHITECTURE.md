@@ -186,3 +186,9 @@ A step may contain rig, an array of 13 finite normalized controls in Rig enum or
 A five-value key optionally appends four incoming and four outgoing cubic control offsets, in pan X, pan Y, zoom and angle order. The normalized handle units scale to half the source extent, two stops and 180 degrees. Time control points are at thirds. Missing handles produce the previous smoothstep curve.
 
 Each portals entry stores a scene ID, left, top and relative width. Side views are leaves. Templates exclude these project-specific links. A route can extend a selected destination by branching. Depth-aware source framing and segmentation share the bundled depth model. The inpainting step reflects valid samples across the nearest mask boundary and falls back to edge extension.
+
+## Schema 21
+
+The 60 fps setting, a secondRoute or nonempty flight settings select schema 21. A flight has separate eye and aim arrays. Each point stores a unique integer time from 1 to 999 per thousand of local travel, then normalized XYZ components from −1 to 1. Up to 64 points per path are interpolated with smoothstep and return to neutral at endpoints. The effects array follows Flight enum order. The first three channels are signed and the remaining channels range from zero to one. Secondary routes share project time and compose before the clip and caption pass. Cached frames depend on both branches.
+
+Portal traversal stops when the projected width or height falls below a pixel, clipping becomes empty, or a complete repeated cycle no longer reduces the projected extent. No fixed recursion count is used. The renderer rebases onto each active step. OpenGL composites artwork layers and the final timed media pass, with CPU work for image processing, depth, grading, effects and seam blending. Version 7 render checkpoint keys prevent reuse of older pixel results.

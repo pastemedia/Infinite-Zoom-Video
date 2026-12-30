@@ -506,6 +506,32 @@ int main(int argc, char **argv) {
         check(p.count() == 900, "frame count");
         auto endless = Project::read("examples/Endless.ozm");
         {
+            auto movie = endless;
+            movie.fps = 60;
+            auto &shot = movie.steps().first();
+            shot.flight.eye.insert(250, {.5, -.3, .1});
+            shot.flight.aim.insert(750, {-.2, .3, -.1});
+            shot.flight.fx[Flight::Spiral] = .1;
+            auto sz = QSize(320, 180);
+            check(Flight::sample(shot.flight.eye, .25)[0] == .5, "Spatial key interpolation");
+            check(lens(shot, sz, 0).isIdentity() && lens(shot, sz, 1).isIdentity(),
+                  "Spatial endpoints");
+            check(!lens(shot, sz, .25).isIdentity(), "Spatial trajectory");
+            auto spec = makeTemplate(movie);
+            auto loaded = applyTemplate(endless, spec);
+            check(loaded.fps == 60 && loaded.steps()[0].flight == shot.flight, "Spatial template");
+            auto json = movie.json();
+            check(json["schemaVersion"] == 21 && Project::parse(json, QDir::current()).json() == json,
+                  "Schema 21 round trip");
+            json["schemaVersion"] = 20;
+            fails([&] { Project::parse(json, QDir::current()); });
+            movie.secondRoute = "missing";
+            fails([&] { movie.validate(); });
+            movie.secondRoute.clear();
+            movie.steps()[0].flight.eye[200] = {2, 0, 0};
+            fails([&] { movie.validate(); });
+        }
+        {
             auto spatial = endless;
             auto &s = spatial.steps()[0];
             s.rig.v[Rig::Orbit] = .5;

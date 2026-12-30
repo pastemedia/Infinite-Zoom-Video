@@ -1,3 +1,10 @@
+# 5.0.0 • Spatial paths and effects
+
+- Author camera and target paths, move groups of keys, audition 59 motion presets and compare the result.
+- Create loop and split-screen routes, connect scene nodes and reorder artwork overlays.
+- Process subjects locally, synthesize a transition image, build three depth planes or reconstruct a background.
+- Render 60 fps projects and export 8K PNG sequences. Use OpenGL for the final media composite where supported.
+
 # 4.0.0 • Perspective camera and portal branches
 
 - Animate a camera over layered artwork, compare before and after, fine-tune Bézier tangents and preview twelve motion choices.

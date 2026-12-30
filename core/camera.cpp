@@ -197,24 +197,54 @@ CameraKey poseKey(const Step &s, double u) {
             qBound(0., channel(2, left.stops, right.stops, 2), 4.),
             qBound(-180., channel(3, left.angle, right.angle, 180), 180.)};
 }
+std::array<double, 3> Flight::sample(const Path &path, double u) {
+    std::array<double, 3> a{}, b{};
+    if (path.empty() || u <= 0 || u >= 1)
+        return a;
+    auto next = path.lowerBound(qCeil(1000 * u));
+    int lo = 0, hi = 1000;
+    if (next != path.end()) {
+        hi = next.key();
+        b = next.value();
+    }
+    if (next != path.begin()) {
+        --next;
+        lo = next.key();
+        a = next.value();
+    }
+    double t = qBound(0., (u * 1000 - lo) / (hi - lo), 1.);
+    t = t * t * (3 - 2 * t);
+    for (int i = 0; i < 3; i++)
+        a[i] += (b[i] - a[i]) * t;
+    return a;
+}
 // Pinhole projection of parallel artwork planes. Camera travel is expressed
 // in units of the focal distance. At each handoff the rig returns to identity.
 QTransform lens(const Step &s, QSize size, double u, double plane) {
-    if (s.rig == Rig{} || u <= 0 || u >= 1)
+    if ((s.rig == Rig{} && s.flight == Flight{}) || u <= 0 || u >= 1)
         return {};
     auto &v = s.rig.v;
     double w = size.width(), h = size.height(), f = qMax(w, h) * 1.25;
     double a = std::pow(std::sin(3.141592653589793 * u), 2), orbit = .42 * v[Rig::Orbit] * a;
     double x = a * .18 * v[Rig::Truck] + std::sin(orbit), y = a * .18 * v[Rig::Crane];
     double z = a * .28 * v[Rig::Dolly] + 1 - std::cos(orbit);
+    auto eye = Flight::sample(s.flight.eye, u), aim = Flight::sample(s.flight.aim, u);
+    x += eye[0] * .15;
+    y += eye[1] * .15;
+    z += eye[2] * .16;
     double yaw = a * .24 * v[Rig::Yaw] - orbit, pitch = a * .24 * v[Rig::Pitch];
-    double lock = a * v[Rig::Track];
+    double lock = s.flight.aim.empty() ? a * v[Rig::Track] : a;
     auto target = camera(s, size, u)
                       .map(QPointF((.5 + .5 * v[Rig::TargetX]) * w, (.5 + .5 * v[Rig::TargetY]) * h));
     double tx = (target.x() - w * .5) / f - x, ty = (target.y() - h * .5) / f - y, tz = 1 - z;
+    if (!s.flight.aim.empty()) {
+        tx = .25 * aim[0] - x;
+        ty = .25 * aim[1] - y;
+        tz = 1 + .15 * aim[2] - z;
+    }
     yaw += lock * (std::atan2(tx, tz) - yaw);
     pitch += lock * (std::atan2(ty, std::hypot(tx, tz)) - pitch);
-    double jitter = a * .009 * v[Rig::Shake];
+    double jitter = a * .009 * v[Rig::Shake] * (1 - s.flight.fx[Flight::Stabilize]);
     yaw += jitter * (std::sin(51 * u) + .45 * std::sin(103 * u));
     pitch += jitter * (std::sin(39 * u) + .3 * std::cos(79 * u));
     double depth = 1 - .12 * qBound(-2., plane, 2.);
@@ -231,7 +261,8 @@ QTransform lens(const Step &s, QSize size, double u, double plane) {
     QTransform result;
     if (!QTransform::quadToQuad(src, dst, result))
         return {};
-    return result;
+    double spin = 360 * s.flight.fx[Flight::Spiral] * a;
+    return result * QTransform().translate(w * .5, h * .5).rotate(spin).translate(-w * .5, -h * .5);
 }
 QTransform camera(const Step &s, QSize sz, double u) {
     double e = u * u * (3 - 2 * u), scale = std::pow(s.r, -u);

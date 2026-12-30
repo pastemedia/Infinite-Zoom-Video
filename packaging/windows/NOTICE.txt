@@ -1,4 +1,4 @@
-Omega Infinite Zoom Studio 4.0.0 for Windows x64
+Omega Infinite Zoom Studio 5.0.0 for Windows x64
 https://github.com/pastemedia/Infinite-Zoom-Video
 
 Offline development build. Windows 10/11 x64 required. No additional SDK, network,
@@ -29,3 +29,7 @@ NVENC encoding requires a compatible NVIDIA GPU and installed graphics driver.
 The offline software encoder is available without that driver.
 Intel Quick Sync and AMD AMF also need compatible installed graphics drivers.
 Intel oneVPL and AMD AMF notices are in licenses/libvpl and licenses/amf-headers.
+
+Semantic selection uses an ONNX export of TorchVision LRASPP MobileNetV3 Large
+COCO_WITH_VOC_LABELS_V1. See licenses/TorchVision.txt and THIRD_PARTY.md.
+All model inference runs offline. Background repair approximates missing detail.

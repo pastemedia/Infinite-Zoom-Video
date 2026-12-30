@@ -5,6 +5,7 @@
 #include "exportprofile.h"
 #include "framecache.h"
 #include "imagepipe.h"
+#include "junction.h"
 #include "matte.h"
 #include "narration.h"
 #include "perspective.h"
@@ -15,6 +16,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -51,6 +53,8 @@
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QThreadPool>
+#include <QToolBar>
+#include <QTreeWidget>
 #include <QtOpenGLWidgets/QOpenGLWidget>
 namespace oz {
 const QString filters = "Artwork (*.png *.jpg *.jpeg *.webp *.svg)";
@@ -1429,6 +1433,7 @@ class Editor : public QMainWindow {
         if (edit) {
             auto &v = p.steps();
             p.endless = {};
+            p.secondRoute.clear();
             if (p.mode == "Loop")
                 std::rotate(v.begin(), v.begin() + row(), v.end());
             else {
@@ -1813,6 +1818,86 @@ class Editor : public QMainWindow {
             note("Endless camera applied. Space plays the loop. Check loop reviews the seam.");
         }
     }
+    void quickLoop() {
+        if (steps().empty()) {
+            note("Open artwork first.");
+            return;
+        }
+        stop();
+        guard([&] {
+            auto next = project;
+            next.mode = "Loop";
+            next.endless.cycles = 1;
+            auto chain = next.steps();
+            for (auto &move : chain) {
+                if (move.transition == "Hard") {
+                    move.transition = "Feather";
+                    move.feather = 24;
+                }
+                if (move.flight == Flight{} && move.rig == Rig{} && move.keys.empty()) {
+                    move.rig.v[Rig::Dolly] = .52;
+                    move.rig.v[Rig::Orbit] = .25;
+                    move.flight.fx[Flight::Spiral] = .018;
+                }
+            }
+            addRoute(next, "Endless", chain);
+            change([&] { project = next; }, true, 0);
+            seek(0);
+            play->click();
+        });
+    }
+    void layerTree() {
+        if (row() < 0)
+            return;
+        auto draft = project;
+        auto &scene = draft.scenes[draft.steps()[row()].scene];
+        QDialog d(this);
+        d.setWindowTitle("Layer stack");
+        d.resize(510, 450);
+        auto root = new QVBoxLayout(&d);
+        auto tree = new QTreeWidget;
+        tree->setHeaderLabels({"Artwork and media", "Order"});
+        tree->setColumnWidth(0, 320);
+        root->addWidget(tree);
+        auto rebuild = [&] {
+            tree->clear();
+            auto base = new QTreeWidgetItem(tree, {QFileInfo(scene.file).fileName(), "Base"});
+            for (int n = 0; n < scene.overlays.size(); n++) {
+                auto item = new QTreeWidgetItem(
+                    base, {QFileInfo(scene.overlays[n]).fileName(), QString::number(n + 1)});
+                item->setData(0, Qt::UserRole, n);
+            }
+            auto media = new QTreeWidgetItem(tree, {"Video tracks"});
+            for (auto &v : draft.clips)
+                new QTreeWidgetItem(media, {QFileInfo(v.file).fileName(), QString::number(v.first)});
+            auto words = new QTreeWidgetItem(tree, {"Captions"});
+            for (auto &v : draft.captions)
+                new QTreeWidgetItem(words, {v.text, QString::number(v.first)});
+            tree->expandAll();
+        };
+        rebuild();
+        auto commands = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        root->addWidget(commands);
+        for (int dir : {-1, 1}) {
+            auto b = commands->addButton(dir < 0 ? "Move back" : "Move forward",
+                                         QDialogButtonBox::ActionRole);
+            connect(b, &QPushButton::clicked, &d, [&, dir] {
+                auto item = tree->currentItem();
+                if (!item || !item->data(0, Qt::UserRole).isValid())
+                    return;
+                int n = item->data(0, Qt::UserRole).toInt();
+                if (n + dir < 0 || n + dir >= scene.overlays.size())
+                    return;
+                scene.overlays.swapItemsAt(n, n + dir);
+                rebuild();
+                tree->setCurrentItem(tree->topLevelItem(0)->child(n + dir));
+            });
+        }
+        connect(commands, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+        connect(commands, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+        if (d.exec() && draft.json() != project.json())
+            change([&] { project = draft; }, true);
+    }
     void optimizeLoop() {
         if (project.mode != "Loop" || steps().empty()) {
             note("Select Loop first.");
@@ -1896,7 +1981,7 @@ class Editor : public QMainWindow {
             }
         });
     }
-    void photoDepth(bool place = false) {
+    void photoDepth(bool place = false, QString operation = {}, int category = 0) {
         if (row() < 0 || worker.state() != QProcess::NotRunning) {
             note("Select a scene and finish the current job first.");
             return;
@@ -1909,8 +1994,8 @@ class Editor : public QMainWindow {
             project.save(snapshot.path());
             QProcess job;
             job.start(QCoreApplication::applicationFilePath(),
-                      {"depth", "--map-only", "--project", snapshot.path(), "--step",
-                       QString::number(row() + 1), "--out", file});
+                      {"depth", "--map-only", "--category", QString::number(category), "--project",
+                       snapshot.path(), "--step", QString::number(row() + 1), "--out", file});
             QProgressDialog wait("Segmenting the subject locally…", "Cancel", 0, 0, this);
             wait.setWindowModality(Qt::WindowModal);
             wait.show();
@@ -1989,8 +2074,18 @@ class Editor : public QMainWindow {
             out += ".ozmp";
         guard([&] {
             check(!QFileInfo::exists(out), "Choose a new package name.");
-            startExport({"depth", "--depth-map", file, "--step", QString::number(row() + 1),
-                         "--threshold", QString::number(threshold), "--out", out});
+            QStringList command = {"depth",
+                                   "--depth-map",
+                                   file,
+                                   "--step",
+                                   QString::number(row() + 1),
+                                   "--threshold",
+                                   QString::number(threshold),
+                                   "--out",
+                                   out};
+            if (!operation.isEmpty())
+                command << operation;
+            startExport(command);
             pauseButton->hide();
             note("Estimating depth locally…");
         });
@@ -2103,10 +2198,10 @@ class Editor : public QMainWindow {
         dialog.setWindowTitle("Route map");
         dialog.resize(900, 510);
         auto layout = new QVBoxLayout(&dialog);
-        layout->addWidget(
-            new QLabel("Select a scene to jump to it, or start a new branch from that point."));
+        layout->addWidget(new QLabel(
+            "Drag from one node to another to connect routes, or select a scene to jump or branch."));
         auto map = new QGraphicsScene(&dialog);
-        auto view = new QGraphicsView(map);
+        auto view = new JunctionView(map);
         view->setRenderHint(QPainter::Antialiasing);
         view->setDragMode(QGraphicsView::ScrollHandDrag);
         view->setAccessibleName("Scene connections");
@@ -2207,6 +2302,15 @@ class Editor : public QMainWindow {
                 sync();
             }
             dialog.accept();
+        };
+        view->join = [&](QString a, int from, QString b, int to) {
+            auto chain = project.routes.value(a).mid(0, from + 1) + project.routes.value(b).mid(to);
+            guard([&] {
+                auto draft = project;
+                addRoute(draft, "Linked", chain);
+                change([&] { project = draft; }, true, from);
+                dialog.accept();
+            });
         };
         auto splice = buttons->addButton("Connect from current", QDialogButtonBox::ActionRole);
         splice->setToolTip("Copy the active route up to the current scene and connect it to the "
@@ -2544,6 +2648,16 @@ class Editor : public QMainWindow {
             return false;
         history(false);
         return project.json() == after;
+    }
+    bool flightSmoke(QString shot) {
+        if (steps().empty() || shot.isEmpty() || QFileInfo::exists(shot))
+            return false;
+        auto draft = project;
+        auto image = ImagePipe::frame(isolatedScene(project, 0), 0, {640, 360});
+        auto &move = draft.steps()[0];
+        move.flight.eye = {{250, {-.55, .3, .22}}, {540, {.22, -.48, .6}}, {760, {.63, .12, .18}}};
+        move.flight.aim = {{350, {.36, .28, .15}}, {620, {-.18, -.15, -.05}}};
+        return optics(this, draft, 0, image, shot, true) && draft.steps()[0].flight.eye.size() == 3;
     }
     bool opticsSmoke(QString shot) {
         if (steps().empty() || shot.isEmpty() || QFileInfo::exists(shot))
@@ -3089,11 +3203,66 @@ class Editor : public QMainWindow {
         exportButton->setObjectName("accent");
         auto tools = menuBar()->addMenu("&Journey");
         tools->addAction("Camera studio…", this, [this] { studio(); }, QKeySequence("Ctrl+Shift+D"));
+        tools->addAction("Create endless loop", this, [this] { quickLoop(); });
+        tools->addAction("Split-screen cameras…", this, [this] {
+            QStringList names = project.routes.keys();
+            names.removeAll(project.active);
+            if (names.empty()) {
+                note("Branch the route first, then select a second camera.");
+                return;
+            }
+            names.prepend("Off");
+            bool ok = false;
+            auto selected = QInputDialog::getItem(this, "Split-screen cameras", "Right side route",
+                                                  names, 0, false, &ok);
+            if (ok) {
+                int frame = timeline->value();
+                change([&] { project.secondRoute = selected == "Off" ? QString() : selected; });
+                seek(frame);
+            }
+        });
+        tools->addAction("Three-plane photo…", this, [this] { photoDepth(false, "--planes"); });
+        tools->addAction("Select or remove subject…", this, [this] {
+            QStringList labels = {"Airplane",     "Bicycle",      "Bird",
+                                  "Boat",         "Bottle",       "Bus",
+                                  "Car",          "Cat",          "Chair",
+                                  "Cow",          "Dining table", "Dog",
+                                  "Horse",        "Motorbike",    "Person",
+                                  "Potted plant", "Sheep",        "Sofa",
+                                  "Train",        "TV monitor",   "Any recognized object"};
+            auto label = QInputDialog::getItem(this, "Semantic selection", "Subject category", labels,
+                                               20, false);
+            if (label.isEmpty())
+                return;
+            auto action = QInputDialog::getItem(this, "Subject action", "After painting corrections",
+                                                {"Separate foreground", "Remove subject"}, 0, false);
+            if (!action.isEmpty())
+                photoDepth(false, action == "Remove subject" ? "--remove" : "",
+                           labels.indexOf(label) + 1);
+        });
+        tools->addAction("Layer stack…", this, [this] { layerTree(); });
         tools->addAction("Optimize loop…", this, [this] { optimizeLoop(); });
         tools->addAction("Depth-guided portal…", this, [this] { photoDepth(true); });
         tools->addAction("Estimate photo depth…", this, [this] { photoDepth(); });
+        tools->addAction("Generate intermediate scene…", this, [this] {
+            if (row() < 0 || worker.state() != QProcess::NotRunning) {
+                note("Select a scene and finish the current job first.");
+                return;
+            }
+            auto out = QFileDialog::getSaveFileName(this, "Save a new bridge project", "Bridge.ozmp",
+                                                    "Omega package (*.ozmp)");
+            if (out.isEmpty())
+                return;
+            if (!out.endsWith(".ozmp", Qt::CaseInsensitive))
+                out += ".ozmp";
+            guard([&] {
+                check(!QFileInfo::exists(out), "Choose a new file.");
+                startExport({"expand", "--bridge", "--step", QString::number(row() + 1), "--out", out});
+                pauseButton->hide();
+            });
+        });
         tools->addAction("Neural border expansion…", this, [this] { generate(true, {}, true); });
-        tools->addAction(
+        auto lensAction = tools->addAction(
             "3D lens, curves & presets…", this,
             [this] {
                 if (row() < 0 || row() >= Route(project).ends.size()) {
@@ -3297,6 +3466,42 @@ class Editor : public QMainWindow {
                     "resume after interruption.");
             },
             QKeySequence("F1"));
+        auto rail = addToolBar("Camera tools");
+        rail->setObjectName("cameraTools");
+        addToolBar(Qt::LeftToolBarArea, rail);
+        rail->setIconSize({22, 22});
+        rail->setStyleSheet(
+            "QToolBar{background:#10121c;border:0;padding:3px;spacing:5px} "
+            "QToolButton{padding:7px;border-radius:6px} QToolButton:hover{background:#403765}");
+        auto action = [&](QString icon, QString title, auto fn) {
+            auto item = rail->addAction(glyph(icon, "#bdb5ff"), title);
+            connect(item, &QAction::triggered, this, fn);
+        };
+        action("Open demo", "Project gallery", [this] { gallery({}, true); });
+        action("Recent", "Recent projects", [this] { gallery(); });
+        rail->addSeparator();
+        action("Keys", "Camera studio", [this] { studio(); });
+        action("Slow orbit", "Spatial paths and effects", [lensAction] { lensAction->trigger(); });
+        action("Endless…", "Create endless loop", [this] { quickLoop(); });
+        action("Route map", "Connect route nodes", [this] { graph(); });
+        action("Reuse scene", "Layer stack", [this] { layerTree(); });
+        action("Align…", "Depth-guided framing", [this] { photoDepth(true); });
+        rail->addSeparator();
+        action("Check quality", "Check project", [this] { review(); });
+        action("Export", "Queue render", [this] { exportJob(true); });
+        view->addAction(rail->toggleViewAction());
+        help->addAction("Performance report…", this, [this] {
+            QString text = QString("Qt %1   ·   %2\nPreview %3   ·   %4 shown   ·   %5 skipped\nCache "
+                                   "%6 KiB   ·   %7 hits\nQueued exports %8")
+                               .arg(qVersion(), QSysInfo::prettyProductName(),
+                                    canvas->surface ? "OpenGL" : "Software")
+                               .arg(shown)
+                               .arg(dropped)
+                               .arg(frames.kib())
+                               .arg(hits)
+                               .arg(renderQueue.size());
+            QMessageBox::information(this, "Session performance", text);
+        });
         auto split = new QMainWindow;
         split->setDockOptions(QMainWindow::AllowTabbedDocks | QMainWindow::AllowNestedDocks);
         auto dock = [&](QWidget *widget, QString name, Qt::DockWidgetArea area) {
@@ -3433,6 +3638,27 @@ class Editor : public QMainWindow {
         })->setObjectName("accent");
         button(quick, "Open demo", [demosButton] { demosButton->click(); });
         quick->addStretch();
+        auto guide = new QPushButton("Start a guided project");
+        start->addWidget(guide, 0, Qt::AlignHCenter);
+        connect(guide, &QPushButton::clicked, this, [this] {
+            auto folder = QCoreApplication::applicationDirPath() + "/examples/Endless.ozm";
+            if (!QFileInfo::exists(folder))
+                folder = "examples/Endless.ozm";
+            auto before = generation;
+            load(folder, true);
+            if (generation == before || steps().empty())
+                return;
+            if (QMessageBox::question(this, "1 / 3    Find the gate",
+                                      "The cyan rectangle is the next scene. Open Camera studio and "
+                                      "try a moving preset?") != QMessageBox::Yes)
+                return;
+            studio();
+            if (QMessageBox::question(this, "2 / 3    Create a loop",
+                                      "Make an endless route and preview it?") != QMessageBox::Yes)
+                return;
+            quickLoop();
+            note("3 / 3    Space pauses playback. Save a copy with Ctrl+S or export with Ctrl+E.");
+        });
         start->addStretch(2);
         mid->addWidget(canvas, 1);
         canvas->commit = [&](Step s) { change([&] { steps()[row()] = s; }); };
@@ -3598,7 +3824,7 @@ class Editor : public QMainWindow {
         });
         combo("Direction", mode, {"Forward", "Reverse", "Loop", "Ping-pong"},
               [&](QString s) { project.mode = s; });
-        combo("FPS", rate, {"24", "25", "30"}, [&](QString s) { project.fps = s.toInt(); });
+        combo("FPS", rate, {"24", "25", "30", "60"}, [&](QString s) { project.fps = s.toInt(); });
         auto field = [&](QString name, double lo, double hi, auto fn) {
             auto b = fields[name] = new QDoubleSpinBox;
             b->setRange(lo, hi);
@@ -4050,7 +4276,8 @@ class Editor : public QMainWindow {
             preview();
         });
         tick.setTimerType(Qt::PreciseTimer);
-        tick.start(12);
+        tick.setTimerType(Qt::PreciseTimer);
+        tick.start(8);
         connect(&autosave, &QTimer::timeout, this, [&] { backup(); });
         autosave.start(60000);
         connect(&worker, &QProcess::readyReadStandardOutput, this, [&] {
@@ -4210,6 +4437,17 @@ int main(int argc, char **argv) {
  )");
     oz::Editor editor(app.arguments().value(1));
     editor.show();
+    QSettings health("Omega", "Studio");
+    const bool session = app.arguments().size() <= 2 && QGuiApplication::platformName() != "offscreen";
+    if (session) {
+        if (health.value("activeSession", false).toBool())
+            editor.statusBar()->showMessage("An earlier session did not close normally. Open your "
+                                            "project to check autosave recovery.",
+                                            12000);
+        health.setValue("activeSession", true);
+        health.setValue("lastLaunch", QDateTime::currentDateTimeUtc());
+        health.sync();
+    }
     if (app.arguments().value(2) == "--alignment-test" ||
         app.arguments().value(2) == "--perspective-test") {
         QTimer::singleShot(500, &editor, [&] {
@@ -4233,6 +4471,9 @@ int main(int argc, char **argv) {
                               : editor.gallerySmoke(app.arguments().value(3));
             app.exit(result ? 0 : 1);
         });
+    if (app.arguments().value(2) == "--flight-test")
+        QTimer::singleShot(500, &editor,
+                           [&] { app.exit(editor.flightSmoke(app.arguments().value(3)) ? 0 : 1); });
     if (app.arguments().value(2) == "--optics-test")
         QTimer::singleShot(500, &editor,
                            [&] { app.exit(editor.opticsSmoke(app.arguments().value(3)) ? 0 : 1); });
@@ -4267,5 +4508,10 @@ int main(int argc, char **argv) {
             app.exit(ok ? 0 : 1);
         });
     }
-    return app.exec();
+    int result = app.exec();
+    if (session) {
+        health.setValue("activeSession", false);
+        health.setValue("lastExit", result);
+    }
+    return result;
 }

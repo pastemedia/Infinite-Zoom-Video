@@ -1,6 +1,6 @@
 # Third-party inventory for development
 
-## Windows offline MSI 4.0.0
+## Windows offline MSI 5.0.0
 
 The MSI is a separate distribution from the Linux test build. It embeds Qt Base (including OpenGL and OpenGL Widgets) and Qt SVG 6.12.1, the MinGW runtime, libarchive 3.8.12, WebP 1.6.0, libvpx 1.17.0, Opus 1.6.1 and the transitive DLLs selected by the PE import scan. FFmpeg and FFprobe are built from unmodified FFmpeg 7.1.2 source with networking disabled. The sources.sha256 manifest in packaging/windows identifies the exact SDK packages and FFmpeg archive. The installed licenses folder, NOTICE.txt and SHA256SUMS.txt describe the binary payload.
 
@@ -42,3 +42,7 @@ Before distributing binaries, audit the exact shipped Qt modules and applicable 
 See packaging/windows/extras.py for pinned downloads and SHA-256 values. Editing, inference and exports use local files.
 
 The 4.0 Windows build uses MSYS2 UCRT64 libvpl 2.15.0 (Intel dispatcher) and amf-headers 1.4.36.0 (AMD). The installer includes the dispatcher and license files in licenses/libvpl and licenses/amf-headers. The vendor hardware interfaces depend on the user's display driver. The software fallback requires no additional vendor software.
+
+## Semantic selection
+
+The offline package includes an ONNX export of [TorchVision LRASPP MobileNetV3 Large](https://pytorch.org/vision/stable/models/generated/torchvision.models.segmentation.lraspp_mobilenet_v3_large.html). The code license is in third_party/semantic/LICENSE. Source weights [COCO_WITH_VOC_LABELS_V1](https://download.pytorch.org/models/lraspp_mobilenet_v3_large-d234d4ea.pth) have SHA-256 d234d4eae9d55d5f76de18b77cf0dc62c66fe5c5482758209d00f950c92bb280. The graph includes class selection and outputs a byte map at 384 × 384. See packaging/windows/semantic.py for export details. TorchVision code licensing and rights for the pretrained weights and training data are separate matters. Review these before commercial distribution.

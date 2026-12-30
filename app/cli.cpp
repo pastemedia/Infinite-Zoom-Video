@@ -1,3 +1,4 @@
+#include "bridge.h"
 #include "core/alignment.h"
 #include "core/automation.h"
 #include "core/studio.h"
@@ -221,14 +222,22 @@ int cli(QStringList args) {
                 int index = arg("step", "1").toInt();
                 check(index > 0 && index <= p.steps().size(), "Choose a valid one-based step");
                 --index;
-                if (cmd == "depth") {
+                if (cmd == "expand" && args.contains("--bridge")) {
+                    check(index + 1 < p.steps().size() || p.mode == "Loop",
+                          "Select a scene with a child");
+                    makeBridge(p, index, image(index), image((index + 1) % p.steps().size()),
+                               temp.filePath("Bridge.png"), cancel);
+                } else if (cmd == "depth") {
                     double threshold = arg("threshold", "50").toDouble();
                     check(threshold >= 10 && threshold <= 90, "Depth threshold must be 10 to 90");
                     auto source = image(index);
+                    int category = arg("category", "0").toInt();
+                    check(category >= 0 && category <= 21, "Unknown segmentation category");
                     if (mapOnly) {
                         QSaveFile target(output);
                         check(target.open(QIODevice::WriteOnly) &&
-                                  relativeDepth(source).save(&target, "PNG") && target.commit(),
+                                  relativeDepth(source, category).save(&target, "PNG") &&
+                                  target.commit(),
                               "Cannot save depth map");
                         return 0;
                     }
@@ -239,7 +248,10 @@ int cli(QStringList args) {
                               "Invalid depth map dimensions");
                         map = map.convertToFormat(QImage::Format_Grayscale8);
                     }
-                    depthRoute(p, index, source, temp.path(), qRound(2.55 * threshold), map);
+                    if (category && map.isNull())
+                        map = relativeDepth(source, category);
+                    depthRoute(p, index, source, temp.path(), qRound(2.55 * threshold), map,
+                               args.contains("--remove"), args.contains("--planes"));
                 } else {
                     auto outer = expandArtwork(image(index), cancel, args.contains("--neural"));
                     insertExpansion(p, index, outer, temp.filePath("expansion.png"));
@@ -343,7 +355,7 @@ int cli(QStringList args) {
         Obj identity{{"project", p.json()},
                      {"hashes", hashes},
                      {"preset", preset},
-                     {"renderer", QString(gpu ? "gl6-" : "6-") + qVersion()}};
+                     {"renderer", QString(gpu ? "gl7-" : "7-") + qVersion()}};
         QByteArray key =
             QCryptographicHash::hash(QJsonDocument(identity).toJson(), QCryptographicHash::Sha256)
                 .toHex();

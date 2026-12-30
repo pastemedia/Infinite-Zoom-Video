@@ -35,9 +35,15 @@ class FrameCache {
         for (const auto &v : project.clips)
             if (v.active(frame))
                 remember(v.file);
+        if (!project.secondRoute.isEmpty()) {
+            auto other = project;
+            other.active = project.secondRoute;
+            other.secondRoute.clear();
+            result.sources += dependencies(other, frame).sources;
+        }
         Route route(project);
         int start = route.at(frame).index;
-        for (int depth = 0; depth < maxVisibleLevels; depth++) {
+        for (int depth = 0; depth < route.steps.size(); depth++) {
             int index = (start + depth) % route.steps.size();
             const Step &step = route.steps.at(index);
             const auto &scene = project.scenes.constFind(step.scene).value();
