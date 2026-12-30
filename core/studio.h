@@ -48,7 +48,54 @@ struct VideoKey {
 };
 struct MaskData {
     // Mirrored cubic controls in the local frame of the adjacent anchors.
-    QPolygonF handles{};
+    QPolygonF handles{}, incoming{};
+    QMap<int, QPolygonF> handleKeys{};
+    QMap<int, double> opacityKeys{};
+    double maskOpacity = 1, endFeather = -1;
+    bool verticalFeather = false;
+    bool detailed() const {
+        return !incoming.empty() || !handleKeys.empty() || maskOpacity != 1 || !opacityKeys.empty() ||
+               endFeather >= 0;
+    }
+    static QPolygonF pack(QPolygonF out, const QPolygonF &in, int count) {
+        if (out.empty())
+            out.resize(count);
+        auto second = in.empty() ? out : in;
+        out += second;
+        return out;
+    }
+    QPolygonF controlsAt(double t) const {
+        auto prev = pack(handles, incoming, int(polygon.size()));
+        int prior = 0;
+        for (auto it = handleKeys.cbegin(); it != handleKeys.cend(); ++it) {
+            if (t <= it.key()) {
+                double f = qBound(0., (t - prior) / (it.key() - prior), 1.);
+                for (int i = 0; i < prev.size(); ++i)
+                    prev[i] += (it.value()[i] - prev[i]) * f;
+                return prev;
+            }
+            prev = it.value();
+            prior = it.key();
+        }
+        return prev;
+    }
+    void evaluateControls(double t) {
+        if (!handleKeys.empty()) {
+            auto c = controlsAt(t);
+            handles = c.mid(0, polygon.size());
+            incoming = c.mid(polygon.size());
+        }
+        int prior = 0;
+        for (auto it = opacityKeys.cbegin(); it != opacityKeys.cend(); ++it) {
+            if (t <= it.key()) {
+                maskOpacity +=
+                    (it.value() - maskOpacity) * qBound(0., (t - prior) / (it.key() - prior), 1.);
+                break;
+            }
+            maskOpacity = it.value();
+            prior = it.key();
+        }
+    }
     double expansion = 0;
     bool curvedOrExpanded() const { return !handles.empty() || expansion != 0; }
     static QPointF axis(const QPolygonF &points, int i) {
@@ -59,7 +106,8 @@ struct MaskData {
         auto v = axis(points, i);
         return v * weights.x() + QPointF(-v.y(), v.x()) * weights.y();
     }
-    static QPainterPath contour(const QPolygonF &points, const QPolygonF &weights, QRectF box) {
+    static QPainterPath contour(const QPolygonF &points, const QPolygonF &weights, QRectF box,
+                                const QPolygonF &in = {}) {
         QPainterPath path;
         if (points.empty())
             return path;
@@ -73,7 +121,8 @@ struct MaskData {
                 path.lineTo(map(points[j]));
             else
                 path.cubicTo(map(points[i] + tangent(points, i, weights[i])),
-                             map(points[j] - tangent(points, j, weights[j])), map(points[j]));
+                             map(points[j] - tangent(points, j, in.empty() ? weights[j] : in[j])),
+                             map(points[j]));
         }
         path.closeSubpath();
         return path;
@@ -89,6 +138,10 @@ struct MaskData {
 };
 struct VideoStyle : MaskData {
     QList<MaskData> extraMasks{};
+    bool usesDetails() const {
+        return detailed() || std::any_of(extraMasks.cbegin(), extraMasks.cend(),
+                                         [](const MaskData &m) { return m.detailed(); });
+    }
     bool usesCurves() const {
         return curvedOrExpanded() ||
                std::any_of(extraMasks.cbegin(), extraMasks.cend(),
@@ -105,10 +158,12 @@ struct VideoStyle : MaskData {
         return a;
     }
     void evaluateMasks(double time) {
+        evaluateControls(time);
         feather = featherAt(time);
         polygon = polygonAt(time);
         for (auto &m : extraMasks) {
             auto a = component(m);
+            m.evaluateControls(time);
             m.feather = a.featherAt(time);
             m.polygon = a.polygonAt(time);
         }
@@ -185,6 +240,26 @@ struct VideoStyle : MaskData {
         }
         check(expansion >= -.25 && expansion <= .25 && (expansion == 0 || mask != "None"),
               "Choose a shape and use expansion between −25% and 25%.");
+        check(maskOpacity >= 0 && maskOpacity <= 1 && opacityKeys.size() <= 16 &&
+                  (!detailed() || mask != "None"),
+              "Invalid mask opacity or missing shape");
+        for (auto it = opacityKeys.cbegin(); it != opacityKeys.cend(); ++it)
+            check(it.key() > 0 && it.key() <= 100 && it.value() >= 0 && it.value() <= 1,
+                  "Invalid opacity key");
+        check((endFeather == -1 && !verticalFeather) || (endFeather >= 0 && endFeather <= .5),
+              "Invalid feather gradient");
+        check(incoming.empty() || (!handles.empty() && incoming.size() == handles.size()),
+              "Incoming controls must match outgoing controls");
+        auto valid = [](const QPolygonF &values) {
+            for (auto v : values)
+                check(qAbs(v.x()) <= 1 && qAbs(v.y()) <= 1, "Invalid handle");
+        };
+        valid(incoming);
+        for (auto it = handleKeys.cbegin(); it != handleKeys.cend(); ++it) {
+            check(maskKeys.contains(it.key()) && it.value().size() == polygon.size() * 2,
+                  "Control key requires matching polygon pose");
+            valid(it.value());
+        }
         check(handles.empty() || (mask == "Polygon" && handles.size() == polygon.size()),
               "Each anchor needs a handle pair.");
         for (auto v : handles)
@@ -254,7 +329,7 @@ struct VideoStyle : MaskData {
     QPainterPath shape(QRectF box) const {
         QPainterPath path;
         if (mask == "Polygon") {
-            path = contour(polygon, handles, box);
+            path = contour(polygon, handles, box, incoming);
         } else if (mask == "Ellipse")
             path.addEllipse(box);
         else if (mask == "Rounded") {

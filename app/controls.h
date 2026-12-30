@@ -398,16 +398,21 @@ class PolygonPad final : public QWidget {
 
   public:
     using QWidget::QWidget;
-    QPolygonF points, handles;
+    QPolygonF points, handles, incoming;
+    bool independent = false;
     int handleSide = 0;
     double expansion = 0;
     void smooth() {
+        incoming.clear();
         handles.clear();
         for (int i = 0; i < points.size(); ++i)
             handles << QPointF(1. / 6, 0);
     }
     QPointF control(int i, int side) const {
-        return screen(points[i] + MaskData::tangent(points, i, handles[i]) * side);
+        return screen(
+            points[i] +
+            MaskData::tangent(points, i, side < 0 && !incoming.empty() ? incoming[i] : handles[i]) *
+                side);
     }
     QImage source;
     bool fixedVertices = false;
@@ -428,19 +433,23 @@ class PolygonPad final : public QWidget {
             shape.mask = "Polygon";
             shape.polygon = points;
             shape.handles = handles;
+            shape.incoming = incoming;
             shape.expansion = expansion;
             p.drawPath(shape.shape(area()));
             if (expansion != 0) {
                 p.setPen(QPen(QColor("#d2f9ff"), 1, Qt::DashLine));
                 p.setBrush(Qt::NoBrush);
-                p.drawPath(MaskData::contour(points, handles, area()));
+                p.drawPath(MaskData::contour(points, handles, area(), incoming));
             }
             p.setPen(QPen(QColor("#ffcc77"), 1.5));
             p.setBrush(QColor("#ffcc77"));
             for (int i = 0; i < handles.size(); ++i) {
-                p.drawLine(control(i, -1), control(i, 1));
-                for (int side : {-1, 1})
+                p.drawLine(control(i, -1), screen(points[i]));
+                p.drawLine(screen(points[i]), control(i, 1));
+                for (int side : {-1, 1}) {
+                    p.setBrush(side < 0 && independent ? QColor("#74c8ff") : QColor("#ffcc77"));
                     p.drawEllipse(control(i, side), 4, 4);
+                }
             }
             p.setPen(QPen(QColor("#6fffd2"), 2));
         } else
@@ -473,13 +482,19 @@ class PolygonPad final : public QWidget {
                     if (handles.empty())
                         handles.resize(points.size());
                     handles[i] = handles[i].isNull() ? QPointF(1. / 6, 0) : QPointF();
+                    if (!incoming.empty())
+                        incoming[i] = handles[i];
                 } else if (e->button() == Qt::RightButton) {
                     if (!fixedVertices) {
                         points.removeAt(i);
                         if (!handles.empty())
                             handles.removeAt(i);
-                        if (points.size() < 3)
+                        if (!incoming.empty())
+                            incoming.removeAt(i);
+                        if (points.size() < 3) {
                             handles.clear();
+                            incoming.clear();
+                        }
                     }
                 } else
                     drag = i;
@@ -526,6 +541,8 @@ class PolygonPad final : public QWidget {
         }
         if (!handles.empty())
             handles.insert(drag, QPointF(1. / 6, 0));
+        if (!incoming.empty())
+            incoming.insert(drag, QPointF(1. / 6, 0));
         points.insert(drag, unit(e->position()));
         update();
     }
@@ -542,8 +559,11 @@ class PolygonPad final : public QWidget {
                 auto v = MaskData::axis(points, drag);
                 auto delta = (unit(e->position()) - points[drag]) * handleSide;
                 double norm = qMax(1e-12, QPointF::dotProduct(v, v));
-                handles[drag] = {qBound(-1., QPointF::dotProduct(delta, v) / norm, 1.),
-                                 qBound(-1., QPointF::dotProduct(delta, {-v.y(), v.x()}) / norm, 1.)};
+                if (independent && incoming.empty())
+                    incoming = handles;
+                auto &target = independent && handleSide < 0 ? incoming : handles;
+                target[drag] = {qBound(-1., QPointF::dotProduct(delta, v) / norm, 1.),
+                                qBound(-1., QPointF::dotProduct(delta, {-v.y(), v.x()}) / norm, 1.)};
             } else
                 points[drag] = unit(e->position());
             update();
@@ -635,7 +655,7 @@ inline void presetLibrary(QWidget *parent, const std::function<VideoStyle()> &cu
                 builtins.contains(name)
                     ? builtins.value(name)
                     : VideoStyle::parse(
-                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 16);
+                          QJsonDocument::fromJson(prefs.value(name).toByteArray()).object(), 17);
             apply(look);
             dlg.accept();
         } catch (const std::exception &e) {
@@ -685,14 +705,15 @@ inline QMap<int, QPolygonF> followMask(QWidget *parent, VideoLayer clip, int fps
     return result;
 }
 
-inline void featherDialog(QWidget *parent, QMap<int, double> &keys, double initial) {
+inline void featherDialog(QWidget *parent, QMap<int, double> &keys, double initial,
+                          bool opacity = false) {
     QDialog d(parent);
-    d.setWindowTitle("Animate feather");
+    d.setWindowTitle(opacity ? "Animate mask opacity" : "Animate feather");
     auto layout = new QVBoxLayout(&d);
     layout->addWidget(new QLabel(
-        QString("Starting feather at 0% is %1%. Values interpolate between keys.").arg(initial)));
+        QString("Starting value at 0% is %1%. Values interpolate between keys.").arg(initial)));
     auto table = new QTableWidget(0, 2);
-    table->setHorizontalHeaderLabels({"Clip time (%)", "Feather (%)"});
+    table->setHorizontalHeaderLabels({"Clip time (%)", opacity ? "Opacity (%)" : "Feather (%)"});
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table->verticalHeader()->setDefaultSectionSize(38);
     layout->addWidget(table);
@@ -700,7 +721,7 @@ inline void featherDialog(QWidget *parent, QMap<int, double> &keys, double initi
         int r = table->rowCount();
         table->insertRow(r);
         table->setCellWidget(r, 0, number(t, 1, 100, 0));
-        table->setCellWidget(r, 1, number(value, 0, 50));
+        table->setCellWidget(r, 1, number(value, 0, opacity ? 100 : 50));
         table->setCurrentCell(r, 0);
         table->scrollToBottom();
     };
@@ -798,6 +819,27 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     side->addLayout(extras);
     QPolygonF polygon = style.polygon, handles = style.handles;
     auto maskKeys = style.maskKeys;
+    auto incoming = style.incoming;
+    auto handleKeys = style.handleKeys;
+    auto opacityKeys = style.opacityKeys;
+    auto opacity = number(100, 0, 100);
+    opacity->setSuffix("% mask opacity");
+    auto opacityButton = new QPushButton;
+    auto refreshOpacity = [&] {
+        opacityButton->setText(QString("Opacity keys · %1").arg(opacityKeys.size()));
+    };
+    QObject::connect(opacityButton, &QPushButton::clicked, &d, [&] {
+        featherDialog(&d, opacityKeys, opacity->value(), true);
+        refreshOpacity();
+    });
+    extras->addRow(opacity, opacityButton);
+    auto ramp = new QComboBox;
+    ramp->addItems({"Uniform feather", "Left to right", "Top to bottom"});
+    auto endFeather = number(0, 0, 50);
+    endFeather->setSuffix("% end feather");
+    QObject::connect(ramp, &QComboBox::currentIndexChanged, &d,
+                     [&](int i) { endFeather->setEnabled(i != 0); });
+    extras->addRow(ramp, endFeather);
     auto draw = new QPushButton("Draw polygon…");
     auto feather = number(style.feather * 100, 0, 50);
     extras->addRow(draw, feather);
@@ -865,6 +907,12 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         m.operation = operation->currentText();
         m.polygon = m.mask == "Polygon" ? polygon : QPolygonF{};
         m.handles = m.mask == "Polygon" ? handles : QPolygonF{};
+        m.incoming = m.mask == "Polygon" ? incoming : QPolygonF{};
+        m.handleKeys = m.mask == "Polygon" ? handleKeys : QMap<int, QPolygonF>{};
+        m.opacityKeys = opacityKeys;
+        m.maskOpacity = opacity->value() / 100;
+        m.endFeather = ramp->currentIndex() ? endFeather->value() / 100 : -1;
+        m.verticalFeather = ramp->currentIndex() == 2;
         m.expansion = expansion->value() / 100;
         m.maskKeys = m.mask == "Polygon" ? maskKeys : QMap<int, QPolygonF>{};
         m.inverted = invert->isChecked();
@@ -887,6 +935,14 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         later->setEnabled(index > 0 && index + 1 < masks.size());
         polygon = m.polygon;
         handles = m.handles;
+        incoming = m.incoming;
+        handleKeys = m.handleKeys;
+        opacityKeys = m.opacityKeys;
+        refreshOpacity();
+        opacity->setValue(m.maskOpacity * 100);
+        ramp->setCurrentIndex(m.endFeather < 0 ? 0 : m.verticalFeather ? 2 : 1);
+        endFeather->setEnabled(m.endFeather >= 0);
+        endFeather->setValue(100 * qMax(0., m.endFeather));
         expansion->setValue(m.expansion * 100);
         maskKeys = m.maskKeys;
         mask->setCurrentText(m.mask);
@@ -1026,7 +1082,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         auto l = new QVBoxLayout(&editor);
         l->addWidget(new QLabel("Draw at 0%. Click edges to insert and right-click points to "
                                 "remove.\nShift-drag to move. Ctrl-click an anchor to toggle a corner. "
-                                "Drag gold handles to adjust all poses."));
+                                "Unlink to drag either handle separately."));
         auto row = new QHBoxLayout;
         l->addLayout(row);
         auto poses = new QComboBox;
@@ -1046,6 +1102,25 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         row->addWidget(follow);
         auto pad = new PolygonPad(&editor);
         pad->handles = handles;
+        pad->incoming = incoming;
+        MaskData curves;
+        curves.handles = handles;
+        curves.incoming = incoming;
+        curves.polygon = polygon;
+        curves.handleKeys = handleKeys;
+        auto controls = new QHBoxLayout;
+        l->addLayout(controls);
+        auto split = new QCheckBox("Unlink handles");
+        auto animated = new QCheckBox("Animate handles at polygon keys");
+        controls->addWidget(split);
+        controls->addWidget(animated);
+        animated->setChecked(!handleKeys.empty());
+        QObject::connect(split, &QCheckBox::toggled, &editor, [&](bool on) {
+            pad->independent = on;
+            if (!on)
+                pad->incoming.clear();
+            pad->update();
+        });
         pad->expansion = expansion->value() / 100;
         l->addWidget(pad, 0, Qt::AlignCenter);
         auto transforms = new QHBoxLayout;
@@ -1098,6 +1173,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         });
         QObject::connect(straight, &QPushButton::clicked, &editor, [&] {
             pad->handles.clear();
+            pad->incoming.clear();
             pad->update();
         });
         int active = 0;
@@ -1107,6 +1183,17 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             auto frame = sourceAt(t);
             active = t;
             pad->points = draft.value(t);
+            pad->handles = curves.handles;
+            pad->incoming = curves.incoming;
+            if (t && animated->isChecked()) {
+                auto c = curves.controlsAt(t);
+                pad->handles = c.mid(0, pad->points.size());
+                pad->incoming = c.mid(pad->points.size());
+                if (pad->handles == pad->incoming)
+                    pad->incoming.clear();
+            }
+            split->setChecked(!pad->incoming.empty());
+            pad->independent = split->isChecked();
             pad->source = frame;
             pad->setFixedSize(frame.size().scaled(620, 390, Qt::KeepAspectRatio).expandedTo({80, 80}) +
                               QSize(20, 20));
@@ -1128,8 +1215,17 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             test.mask = "Polygon";
             test.polygon = pad->points;
             test.handles = pad->handles;
+            test.incoming = pad->incoming;
             test.validate();
             draft[active] = pad->points;
+            curves.polygon = draft.value(0);
+            if (active && animated->isChecked()) {
+                curves.handleKeys[active] =
+                    MaskData::pack(pad->handles, pad->incoming, int(pad->points.size()));
+            } else {
+                curves.handles = pad->handles;
+                curves.incoming = pad->incoming;
+            }
         };
         try {
             display(0);
@@ -1137,6 +1233,25 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             msg->setText(QString::fromUtf8(e.what()));
             return;
         }
+        QObject::connect(animated, &QCheckBox::toggled, &editor, [&](bool on) {
+            if (!on && !curves.handleKeys.empty() &&
+                QMessageBox::question(
+                    &editor, "Share handles",
+                    "Use the current handles for all poses and remove control keys?") !=
+                    QMessageBox::Yes) {
+                QSignalBlocker guard(animated);
+                animated->setChecked(true);
+                return;
+            }
+            curves.handleKeys.clear();
+            curves.handles = pad->handles;
+            curves.incoming = pad->incoming;
+            if (on)
+                for (int t : draft.keys())
+                    if (t)
+                        curves.handleKeys[t] =
+                            MaskData::pack(pad->handles, pad->incoming, int(pad->points.size()));
+        });
         QObject::connect(follow, &QPushButton::clicked, &editor, [&] {
             try {
                 record();
@@ -1150,6 +1265,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
                 a.mask = "Polygon";
                 a.polygon = draft.value(0);
                 a.handles = pad->handles;
+                a.incoming = pad->incoming;
                 for (auto it = draft.cbegin(); it != draft.cend() && it.key() <= active; ++it)
                     if (it.key())
                         a.maskKeys.insert(it.key(), it.value());
@@ -1161,10 +1277,15 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
                 }
                 keys.insert(0, a.polygon);
                 draft.swap(keys);
+                auto saved = curves.handleKeys;
+                for (auto t : saved.keys())
+                    if (t > active)
+                        curves.handleKeys.remove(t);
                 try {
                     display(100);
                 } catch (...) {
                     draft.swap(keys);
+                    curves.handleKeys = saved;
                     throw;
                 }
                 error->setText("Review the generated keys and adjust points before accepting.");
@@ -1209,6 +1330,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             auto old = draft.take(t);
             try {
                 display(0);
+                curves.handleKeys.remove(t);
             } catch (const std::exception &e) {
                 draft.insert(t, old);
                 error->setText(QString::fromUtf8(e.what()));
@@ -1217,6 +1339,7 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         QObject::connect(clear, &QPushButton::clicked, &editor, [&] {
             pad->points.clear();
             pad->handles.clear();
+            pad->incoming.clear();
             pad->update();
         });
         QObject::connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
@@ -1230,7 +1353,9 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
                 test.maskKeys.remove(0);
                 test.validate();
                 polygon = test.polygon;
-                handles = pad->handles;
+                handles = curves.handles;
+                incoming = curves.incoming;
+                handleKeys = curves.handleKeys;
                 maskKeys = test.maskKeys;
                 mask->setCurrentText("Polygon");
                 editor.accept();

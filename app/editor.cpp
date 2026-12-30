@@ -719,11 +719,15 @@ class Ribbon : public QWidget {
             for (const auto &m : video.style.extraMasks) {
                 for (int t : m.maskKeys.keys())
                     marker(t, 1, QColor("#ff92df"));
+                for (int t : m.opacityKeys.keys())
+                    marker(t, 4, QColor("#ffdb69"));
                 for (int t : m.featherKeys.keys())
                     marker(t, 7, QColor("#9dcaff"));
             }
             for (int t : video.style.maskKeys.keys())
                 marker(t, 1, QColor("#ff92df"));
+            for (int t : video.style.opacityKeys.keys())
+                marker(t, 4, QColor("#ffdb69"));
             for (int t : video.style.featherKeys.keys())
                 marker(t, 7, QColor("#9dcaff"));
             for (auto k : video.motion) {
@@ -3325,10 +3329,14 @@ class Editor : public QMainWindow {
                 for (const auto &m : clip.style.extraMasks) {
                     for (int t : m.maskKeys.keys())
                         consider(t);
+                    for (int t : m.opacityKeys.keys())
+                        consider(t);
                     for (int t : m.featherKeys.keys())
                         consider(t);
                 }
                 for (int t : clip.style.maskKeys.keys())
+                    consider(t);
+                for (int t : clip.style.opacityKeys.keys())
                     consider(t);
                 for (int t : clip.style.featherKeys.keys())
                     consider(t);
@@ -3337,9 +3345,9 @@ class Editor : public QMainWindow {
         };
         auto keyNav = [&](QString title, int dir, bool key) {
             auto b = new QPushButton(title);
-            b->setToolTip(
-                key ? "Jump to a video boundary, motion key, pink mask key or blue feather key"
-                    : "Move one frame");
+            b->setToolTip(key ? "Jump to a video boundary, motion key, pink mask, gold opacity or blue "
+                                "feather key"
+                              : "Move one frame");
             b->setAutoRepeat(!key);
             connect(b, &QPushButton::clicked, this, [stepFrame, dir, key] { stepFrame(dir, key); });
             time->addWidget(b);

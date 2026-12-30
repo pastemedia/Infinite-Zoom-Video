@@ -464,6 +464,29 @@ int main(int argc, char **argv) {
         fails([&] { VideoStyle::parse(curve.json(), 15); });
         curve.handles.removeLast();
         fails([&] { curve.validate(); });
+        VideoStyle control;
+        control.mask = "Polygon";
+        control.polygon = curve.polygon;
+        control.handles = {{.1, 0}, {.1, 0}, {.1, 0}, {.1, 0}};
+        control.incoming = {{.3, 0}, {.2, 0}, {.2, 0}, {.2, 0}};
+        control.maskKeys[80] = control.polygon;
+        control.handleKeys[80] = MaskData::pack(control.incoming, control.handles, 4);
+        control.maskOpacity = .2;
+        control.opacityKeys[80] = .8;
+        control.endFeather = .14;
+        control.verticalFeather = true;
+        control.savePreset(preset);
+        check(VideoStyle::loadPreset(preset) == control, "Control preset");
+        fails([&] { VideoStyle::parse(control.json(), 16); });
+        auto endPose = control;
+        endPose.evaluateMasks(100);
+        check(endPose.handles == control.incoming && endPose.incoming == control.handles &&
+                  endPose.maskOpacity == .8,
+              "Control endpoint");
+        control.evaluateMasks(40);
+        check(qAbs(control.handles[0].x() - .2) < 1e-6 && qAbs(control.incoming[1].x() - .15) < 1e-6 &&
+                  qAbs(control.maskOpacity - .5) < 1e-6,
+              "Control interpolation");
         writeFile(preset, "{}");
         fails([&] { VideoStyle::loadPreset(preset); });
         VideoLayer turn;

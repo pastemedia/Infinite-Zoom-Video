@@ -280,6 +280,39 @@ with tempfile.TemporaryDirectory() as temp:
     restored = json.loads(run('inspect', '--project', root / 'curve-mask.ozm'))
     info = restored['clips'][1]['appearance']
     assert restored['schemaVersion'] == 16 and info['handles'] == handles and info['extraMasks']==[extra]
+    controls = dict(percent=80, controls=[[.05,.1]]*4+[[.3,-.1]]*4)
+    ramp = dict(vertical=False, end=.18)
+    save([styled(**curve, maskOpacity=.4)])
+    run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 17
+    for bad in [dict(maskOpacity=.4), dict(**curve, incoming=handles[:2]),
+                dict(**curve, handleKeys=[controls]),dict(**poly,maskOpacity=1.1),
+                dict(**poly,opacityKeys=[dict(percent=0,opacity=.4)]),
+                dict(**poly,featherRamp=dict(vertical=1,end=.3)),
+                dict(**anim,handleKeys=[dict(controls,controls=handles)])]:
+        save([styled(**bad)])
+        run('validate', '--project', folder, code=2)
+    def matte(label, **settings):
+        save([clips[0],styled(**settings)])
+        return sequence(label)
+    alpha = matte('alpha', **poly, maskOpacity=0, opacityKeys=[dict(percent=100,opacity=1)])
+    assert alpha[0]==red[0] and alpha[-1]==hard[-1] and alpha[10] not in (hard[10],red[10])
+    horizontal = matte('horizontal',**poly,featherRamp=ramp)
+    vertical = matte('vertical',**poly,featherRamp=dict(ramp,vertical=True))
+    assert len({horizontal[10],vertical[10],hard[10]})==3
+    incoming = [[.3,.07]]*4
+    split = matte('split',**curve,incoming=incoming)
+    assert split[10] not in shapes
+    shape = dict(**curve, incoming=incoming, maskKeys=[dict(percent=80,points=poly['polygon'])],handleKeys=[controls])
+    moving = matte('moving',**shape)
+    assert moving[0]==split[0] and moving[10]!=split[10] and moving[-1]!=moving[10]
+    part = dict(**shape,operation='Subtract',featherRamp=ramp,maskOpacity=.6)
+    save([styled(**poly,extraMasks=[part])])
+    run('package','--project',folder,'--out',root/'controls.ozmp')
+    run('unpack','--project',root/'controls.ozmp','--out',root/'controls.ozm')
+    restored=json.loads(run('inspect','--project',root/'controls.ozm'))
+    assert restored['schemaVersion']==17 and restored['clips'][0]['appearance']['extraMasks']==[part]
+    print('PASS: independent handles, control animation, opacity, spatial feather and package')
     print('PASS: cubic handles, expansion, animated masks, schema 16 and package')
     print('PASS: ordered mask operations, independent animation, schema 15 and package')
     print('PASS: inversion, animated feather, schema validation and package')

@@ -158,3 +158,9 @@ Base and additional masks accept optional expansion in the range −0.25 to 0.25
 For Polygon, optional handles is an array with one pair of numbers per anchor, each in [−1, 1]. In normalized coordinates let v join the preceding anchor to the following one. The outgoing tangent offset is the first coefficient times v plus the second times v rotated 90 degrees. The incoming offset is its negative. A zero pair makes a corner. Smooth all sets each pair to [1/6, 0]. Coefficients are shared by all poses and evaluated against the interpolated anchors. Cubic curves may cross between anchors. The editor validates the anchor polygon and clips the resulting shape to the crop.
 
 Projects use schema 16 and appearance files use version 5 when any mask uses handles or a nonzero expansion. Earlier features retain their previous schema selection.
+
+## Advanced masks in schema 17
+
+Base and additional masks support an optional incoming array in the same local coordinates as handles. Without it the incoming control mirrors the outgoing control. A handleKeys array contains strictly increasing percent values matching existing polygon poses, each with controls containing all outgoing pairs followed by all incoming pairs. Coefficients interpolate linearly from the base through the keyed poses and hold after the last key. Absent base controls represent straight edges.
+
+maskOpacity defaults to 1. Optional opacityKeys holds up to 16 increasing percent and opacity pairs, interpolated linearly and held at the end. Opacity in [0,1] multiplies the individual shape coverage before combination. Optional featherRamp contains a boolean vertical and an end fraction in [0,0.5]. Width varies linearly across the cropped source from the animated feather to the end fraction before video rotation. All these features require preset version 6. The preset reader accepts up to 1 MiB.

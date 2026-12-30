@@ -27,8 +27,9 @@ Obj VideoStyle::json() const {
         for (const auto &m : extraMasks) {
             auto src = component(m).json();
             Obj entry{{"operation", m.operation}};
-            for (auto key : {"mask", "polygon", "maskKeys", "feather", "featherKeys", "inverted",
-                             "handles", "expansion"})
+            for (auto key :
+                 {"mask", "polygon", "maskKeys", "feather", "featherKeys", "inverted", "handles",
+                  "expansion", "incoming", "handleKeys", "maskOpacity", "opacityKeys", "featherRamp"})
                 if (src.contains(key))
                     entry[key] = src[key];
             stack.append(entry);
@@ -37,6 +38,30 @@ Obj VideoStyle::json() const {
     }
     if (expansion != 0)
         obj["expansion"] = expansion;
+    auto pairsOf = [](const QPolygonF &pts) {
+        Arr a;
+        for (auto v : pts)
+            a.append(Arr{v.x(), v.y()});
+        return a;
+    };
+    if (!incoming.empty())
+        obj["incoming"] = pairsOf(incoming);
+    if (!handleKeys.empty()) {
+        Arr keys;
+        for (auto it = handleKeys.cbegin(); it != handleKeys.cend(); ++it)
+            keys.append(Obj{{"percent", it.key()}, {"controls", pairsOf(it.value())}});
+        obj["handleKeys"] = keys;
+    }
+    if (maskOpacity != 1)
+        obj["maskOpacity"] = maskOpacity;
+    if (!opacityKeys.empty()) {
+        Arr keys;
+        for (auto it = opacityKeys.cbegin(); it != opacityKeys.cend(); ++it)
+            keys.append(Obj{{"percent", it.key()}, {"opacity", it.value()}});
+        obj["opacityKeys"] = keys;
+    }
+    if (endFeather >= 0)
+        obj["featherRamp"] = Obj{{"vertical", verticalFeather}, {"end", endFeather}};
     if (!handles.empty()) {
         Arr pairs;
         for (auto h : handles)
@@ -89,8 +114,9 @@ VideoStyle VideoStyle::parse(Obj a, int schema) {
         auto stack = a["extraMasks"].toArray();
         check(schema >= 15 && !stack.empty() && stack.size() <= 3,
               "Expected one to three additional masks in schema 15");
-        const QStringList fields{"mask",        "polygon",  "maskKeys", "feather",
-                                 "featherKeys", "inverted", "handles",  "expansion"};
+        const QStringList fields{"mask",        "polygon",     "maskKeys",   "feather",  "featherKeys",
+                                 "inverted",    "handles",     "expansion",  "incoming", "handleKeys",
+                                 "maskOpacity", "opacityKeys", "featherRamp"};
         for (auto item : stack) {
             auto entry = item.toObject();
             auto op = entry.take("operation").toString();
@@ -113,6 +139,44 @@ VideoStyle VideoStyle::parse(Obj a, int schema) {
                   "Expected two handle coordinates");
             style.handles << QPointF(pair[0].toDouble(), pair[1].toDouble());
         }
+    }
+    for (auto name : {"incoming", "handleKeys", "maskOpacity", "opacityKeys", "featherRamp"})
+        check(!a.contains(name) || schema >= 17, "Advanced mask controls require schema 17");
+    auto pairsOf = [](QJsonValue v) {
+        auto arr = v.toArray();
+        check(!arr.empty() && arr.size() <= 128, "Invalid control count");
+        QPolygonF out;
+        for (auto item : arr) {
+            auto pair = item.toArray();
+            check(pair.size() == 2 && pair[0].isDouble() && pair[1].isDouble(), "Invalid controls");
+            out << QPointF(pair[0].toDouble(), pair[1].toDouble());
+        }
+        return out;
+    };
+    if (a.contains("incoming"))
+        style.incoming = pairsOf(a["incoming"]);
+    for (QString field : {"handleKeys", "opacityKeys"})
+        if (a.contains(field)) {
+            auto keys = a[field].toArray();
+            check(!keys.empty() && keys.size() <= 16, "Invalid mask key count");
+            int prior = 0;
+            for (auto item : keys) {
+                auto key = item.toObject();
+                int t = key["percent"].toInt(-1);
+                check(t > prior && t <= 100, "Invalid mask key time");
+                prior = t;
+                if (field == "handleKeys")
+                    style.handleKeys.insert(t, pairsOf(key["controls"]));
+                else
+                    style.opacityKeys.insert(t, key["opacity"].toDouble(-1));
+            }
+        }
+    style.maskOpacity = num("maskOpacity", 1);
+    if (a.contains("featherRamp")) {
+        auto ramp = a["featherRamp"].toObject();
+        check(ramp["vertical"].isBool() && ramp["end"].toDouble(-1) >= 0, "Invalid feather ramp");
+        style.verticalFeather = ramp["vertical"].toBool();
+        style.endFeather = ramp["end"].toDouble();
     }
     style.rotation = num("rotation", 0);
     style.left = num("left", 0);
@@ -193,7 +257,8 @@ VideoStyle VideoStyle::parse(Obj a, int schema) {
 }
 void VideoStyle::savePreset(const QString &path) const {
     validate();
-    writeFile(path, QJsonDocument(Obj{{"omegaAppearance", usesCurves()            ? 5
+    writeFile(path, QJsonDocument(Obj{{"omegaAppearance", usesDetails()           ? 6
+                                                          : usesCurves()          ? 5
                                                           : !extraMasks.empty()   ? 4
                                                           : newMatte()            ? 3
                                                           : animatedMaskOrSpill() ? 2
@@ -202,9 +267,9 @@ void VideoStyle::savePreset(const QString &path) const {
                         .toJson(QJsonDocument::Compact));
 }
 VideoStyle VideoStyle::loadPreset(const QString &path) {
-    auto obj = QJsonDocument::fromJson(readFile(path, 524288)).object();
+    auto obj = QJsonDocument::fromJson(readFile(path, 1048576)).object();
     int version = obj["omegaAppearance"].toInt();
-    check((version >= 1 && version <= 5) && obj["appearance"].isObject(), "Invalid appearance preset");
+    check((version >= 1 && version <= 6) && obj["appearance"].isObject(), "Invalid appearance preset");
     return parse(obj["appearance"].toObject(), version + 11);
 }
 Obj Project::json(QString root) const {
@@ -285,8 +350,10 @@ Obj Project::json(QString root) const {
                 {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
     bool keyed =
         std::any_of(clips.cbegin(), clips.cend(), [](const auto &v) { return !v.motion.empty(); });
-    bool bezier = false, stacked = false, advanced = false, maskEffects = false, matte = false;
+    bool detailed = false, bezier = false, stacked = false, advanced = false, maskEffects = false,
+         matte = false;
     for (const auto &v : clips) {
+        detailed |= v.style.usesDetails();
         bezier |= v.style.usesCurves();
         stacked |= !v.style.extraMasks.empty();
         matte |= v.style.newMatte();
@@ -303,7 +370,8 @@ Obj Project::json(QString root) const {
                               [](const auto &v) { return v.style != VideoStyle{}; });
     bool layered =
         styled || keyed || clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
-    Obj result{{"schemaVersion", bezier                      ? 16
+    Obj result{{"schemaVersion", detailed                    ? 17
+                                 : bezier                    ? 16
                                  : stacked                   ? 15
                                  : matte                     ? 14
                                  : maskEffects               ? 13
@@ -473,7 +541,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 16, "Unsupported project format");
+    check(schema >= 1 && schema <= 17, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");

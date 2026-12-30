@@ -597,9 +597,9 @@ static QImage featherMask(const VideoStyle &style, QSize size) {
     auto crop = style.crop(size);
     {
         QPainter p(&mask);
-        p.fillPath(style.shape(crop), Qt::white);
+        p.fillPath(style.shape(crop), QColor(255, 255, 255, qRound(255 * style.maskOpacity)));
     }
-    if (!style.feather)
+    if (!style.feather && style.endFeather <= 0)
         return mask;
     int w = size.width(), h = size.height(), stride = w + 2;
     QVector<quint16> distance(stride * (h + 2), 0);
@@ -619,21 +619,28 @@ static QImage featherMask(const VideoStyle &style, QSize size) {
                 continue;
             d[i] = std::min({int(d[i]), d[i + 1] + 3, d[i + stride] + 3, d[i + stride - 1] + 4,
                              d[i + stride + 1] + 4});
-            double u = qMin(1., (d[i] / 3. - .5) / width);
-            row[x] = qRound(255 * u * u * (3 - 2 * u));
+            double local = width;
+            if (style.endFeather >= 0) {
+                double f = style.verticalFeather ? (y + .5 - crop.top()) / crop.height()
+                                                 : (x + .5 - crop.left()) / crop.width();
+                local = (style.feather + (style.endFeather - style.feather) * qBound(0., f, 1.)) *
+                        qMin(crop.width(), crop.height());
+            }
+            double u = local <= 0 ? 1. : qMin(1., (d[i] / 3. - .5) / local);
+            row[x] = qRound(255 * style.maskOpacity * u * u * (3 - 2 * u));
         }
     }
     return mask;
 }
 static void prepareVideo(QImage &layer, const VideoStyle &style) {
-    if (!style.feather && style.keyColor.isEmpty() && style.extraMasks.empty()) {
+    bool matte = style.feather || style.endFeather > 0 || style.maskOpacity != 1;
+    if (!matte && style.keyColor.isEmpty() && style.extraMasks.empty()) {
         gradeImage(layer, style, layer.rect());
         return;
     }
     QImage original = layer;
     gradeImage(layer, style, layer.rect());
-    auto mask =
-        style.feather || !style.extraMasks.empty() ? featherMask(style, layer.size()) : QImage{};
+    auto mask = matte || !style.extraMasks.empty() ? featherMask(style, layer.size()) : QImage{};
     for (const auto &m : style.extraMasks) {
         auto source = featherMask(style.component(m), layer.size());
         for (int y = 0; y < mask.height(); ++y) {

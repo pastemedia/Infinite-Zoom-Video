@@ -4,11 +4,11 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-**Windows users** Install 2.11.0 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 2.12.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.11.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.11.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.12.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.12.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.11.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.12.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -44,7 +44,11 @@ The editor applies each operation to the result so far. Use **Earlier** or **Lat
 
 Choose **Draw polygon** to trace the first cropped frame before rotation. Click to add points in order, drag to move, right-click to remove or click near an edge to insert. Use 3–64 points without crossing edges. Set **feather** to soften the mask inward by up to half its shorter dimension. With no shape selected, feathering follows the crop rectangle.
 
-For a curved outline, choose **Smooth all** after drawing at least three points. Drag either gold handle to change the tangent and length of the mirrored pair. Ctrl-click an anchor to switch between a smooth join and a sharp corner. **Straight edges** removes all handles. Handle adjustments apply across the selected mask’s poses. Use the key selector to check them before saving.
+For a curved outline, choose **Smooth all** after drawing at least three points. Drag either gold handle to change the tangent and length of the mirrored pair. Ctrl-click an anchor to switch between a smooth join and a sharp corner. **Straight edges** removes all handles. Choose **Unlink handles** to drag the blue incoming and gold outgoing controls independently. Relinking mirrors the outgoing controls.
+
+By default all poses share the same handle settings. Enable **Animate handles at polygon keys** to edit each pose separately. Select or add a polygon key, adjust its handles and check the result at adjacent keys. Turning animation off asks before replacing the keyed handles with the active pose’s settings.
+
+**Mask opacity** adjusts the selected mask’s coverage before combining shapes. At 0%, a subtractive mask stops cutting a hole. Use **Opacity keys** for changes over time. Gold marks show these keys on the timeline. For variable feathering, change **Uniform feather** to **Left to right** or **Top to bottom**. The feather setting and its animation control the starting edge. **End feather** sets the opposite edge of the crop.
 
 Use **Expansion** in Appearance to grow or shrink the selected shape by up to 25% of the shorter cropped dimension. The dashed outline in the polygon editor shows the original contour when expansion is nonzero. Inversion and feathering follow expansion. Check the midpoint preview, especially when shrinking narrow shapes.
 

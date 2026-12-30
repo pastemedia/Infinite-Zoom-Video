@@ -1,3 +1,9 @@
+# 2.12.0 • Animated Bézier controls and mask opacity
+
+- Unlink incoming and outgoing controls and animate their shape at polygon keys.
+- Set and animate opacity independently for each mask. Jump to opacity keys on the timeline.
+- Vary feather width horizontally or vertically across the cropped footage.
+
 # 2.11.0 • Bézier masks and expansion
 
 - Smooth a polygon, drag mirrored controls, toggle individual corners and return to straight edges.
