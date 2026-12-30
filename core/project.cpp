@@ -15,6 +15,81 @@ QString digest(QString path) {
     check(f.open(QIODevice::ReadOnly) && h.addData(&f), "Missing asset: " + path);
     return h.result().toHex();
 }
+Obj VideoStyle::json() const {
+    const auto &a = *this;
+    auto obj = Obj{{"rotation", a.rotation}, {"left", a.left},         {"top", a.top},
+                   {"right", a.right},       {"bottom", a.bottom},     {"mask", a.mask},
+                   {"blend", a.blend},       {"exposure", a.exposure}, {"warmth", a.warmth},
+                   {"gamma", a.gamma},       {"contrast", a.contrast}, {"saturation", a.saturation}};
+
+    if (!polygon.empty()) {
+        Arr points;
+        for (auto pt : polygon)
+            points.append(Arr{pt.x(), pt.y()});
+        obj["polygon"] = points;
+    }
+    if (feather)
+        obj["feather"] = feather;
+    if (!keyColor.isEmpty())
+        obj["keyColor"] = keyColor;
+    if (tolerance != .18)
+        obj["tolerance"] = tolerance;
+    if (softness != .08)
+        obj["softness"] = softness;
+    return obj;
+}
+VideoStyle VideoStyle::parse(Obj a, int schema) {
+    auto num = [&](QString field, double fallback) {
+        check(!a.contains(field) || a[field].isDouble(), "Invalid appearance value for " + field);
+        return a[field].toDouble(fallback);
+    };
+    VideoStyle style;
+    style.rotation = num("rotation", 0);
+    style.left = num("left", 0);
+    style.right = num("right", 0);
+    style.top = num("top", 0);
+    style.bottom = num("bottom", 0);
+    style.exposure = num("exposure", 0);
+    style.warmth = num("warmth", 0);
+    style.contrast = num("contrast", 1);
+    style.saturation = num("saturation", 1);
+    style.gamma = num("gamma", 1);
+    if (a.contains("blend"))
+        style.blend = a["blend"].toString();
+    if (a.contains("mask"))
+        style.mask = a["mask"].toString();
+
+    for (auto name : {"polygon", "feather", "keyColor", "tolerance", "softness"})
+        check(schema >= 12 || !a.contains(name), "Advanced appearance requires schema 12");
+    if (a.contains("polygon")) {
+        auto pts = a["polygon"].toArray();
+        check(!pts.empty() && pts.size() <= 64, "Invalid polygon");
+        for (auto item : pts) {
+            auto point = item.toArray();
+            check(point.size() == 2, "Expected a pair of mask coordinates");
+            style.polygon << QPointF(point[0].toDouble(-1), point[1].toDouble(-1));
+        }
+    }
+    if (a.contains("keyColor")) {
+        style.keyColor = a["keyColor"].toString();
+        check(!style.keyColor.isEmpty(), "Missing key color");
+    }
+    style.feather = num("feather", 0);
+    style.tolerance = num("tolerance", .18);
+    style.softness = num("softness", .08);
+    style.validate();
+    return style;
+}
+void VideoStyle::savePreset(const QString &path) const {
+    validate();
+    writeFile(path, QJsonDocument(Obj{{"omegaAppearance", 1}, {"appearance", json()}}).toJson());
+}
+VideoStyle VideoStyle::loadPreset(const QString &path) {
+    auto obj = QJsonDocument::fromJson(readFile(path, 65536)).object();
+    check(obj["omegaAppearance"].toInt() == 1 && obj["appearance"].isObject(),
+          "Invalid appearance preset");
+    return parse(obj["appearance"].toObject(), 12);
+}
 Obj Project::json(QString root) const {
     auto ref = [&](QString f) { return root.isEmpty() ? f : QDir(root).relativeFilePath(f); };
     Arr a;
@@ -93,6 +168,12 @@ Obj Project::json(QString root) const {
                 {"delay", backing.delay},   {"gain", backing.gain},   {"fade", backing.fade}};
     bool keyed =
         std::any_of(clips.cbegin(), clips.cend(), [](const auto &v) { return !v.motion.empty(); });
+    bool advanced = false;
+    for (const auto &v : clips) {
+        advanced |= v.style.advanced();
+        for (const auto &k : v.motion)
+            advanced |= k.spin != 0;
+    }
     bool curves = false;
     for (const auto &v : clips)
         for (const auto &k : v.motion)
@@ -101,7 +182,8 @@ Obj Project::json(QString root) const {
                               [](const auto &v) { return v.style != VideoStyle{}; });
     bool layered =
         styled || keyed || clips.size() > 1 || (!clips.empty() && clips.first().effect != "Cut");
-    Obj result{{"schemaVersion", styled                      ? 11
+    Obj result{{"schemaVersion", advanced                    ? 12
+                                 : styled                    ? 11
                                  : curves                    ? 10
                                  : keyed                     ? 9
                                  : layered                   ? 8
@@ -142,17 +224,15 @@ Obj Project::json(QString root) const {
                             {"opacity", k.opacity}};
                     if (k.curve != "Smooth")
                         key["curve"] = k.curve;
+                    if (k.spin)
+                        key["spin"] = k.spin;
                     keys.append(key);
                 }
                 clip["motion"] = keys;
             }
             const auto &a = video.style;
             if (a != VideoStyle{})
-                clip["appearance"] = Obj{
-                    {"rotation", a.rotation}, {"left", a.left},         {"top", a.top},
-                    {"right", a.right},       {"bottom", a.bottom},     {"mask", a.mask},
-                    {"blend", a.blend},       {"exposure", a.exposure}, {"warmth", a.warmth},
-                    {"gamma", a.gamma},       {"contrast", a.contrast}, {"saturation", a.saturation}};
+                clip["appearance"] = a.json();
             layers.append(clip);
         } else
             result["video"] = clip;
@@ -172,9 +252,9 @@ void Project::validate() const {
         video.style.validate();
         int prior = 0;
         for (const auto &k : video.motion) {
-            check(VideoKey::curves().contains(k.curve) && k.percent > prior && k.percent <= 100 &&
-                      k.x >= 0 && k.x <= 1 && k.y >= 0 && k.y <= 1 && k.scale >= .05 && k.scale <= 1 &&
-                      k.opacity >= 0 && k.opacity <= 1,
+            check(qAbs(k.spin) <= 1440 && VideoKey::curves().contains(k.curve) && k.percent > prior &&
+                      k.percent <= 100 && k.x >= 0 && k.x <= 1 && k.y >= 0 && k.y <= 1 &&
+                      k.scale >= .05 && k.scale <= 1 && k.opacity >= 0 && k.opacity <= 1,
                   "Invalid video keyframe. Use increasing positions from 1 to 100 percent.");
             prior = k.percent;
         }
@@ -268,7 +348,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 11, "Unsupported project format");
+    check(schema >= 1 && schema <= 12, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -306,38 +386,21 @@ Project Project::parse(const Obj &o, QDir d) {
             if (v.contains("appearance")) {
                 check(schema >= 11 && v["appearance"].isObject(),
                       "Video appearance requires schema 11");
-                auto a = v["appearance"].toObject();
-                auto num = [&](QString field, double fallback) {
-                    check(!a.contains(field) || a[field].isDouble(),
-                          "Invalid appearance value for " + field);
-                    return a[field].toDouble(fallback);
-                };
-                auto &style = p.clips.last().style;
-                style.rotation = num("rotation", 0);
-                style.left = num("left", 0);
-                style.right = num("right", 0);
-                style.top = num("top", 0);
-                style.bottom = num("bottom", 0);
-                style.exposure = num("exposure", 0);
-                style.warmth = num("warmth", 0);
-                style.contrast = num("contrast", 1);
-                style.saturation = num("saturation", 1);
-                style.gamma = num("gamma", 1);
-                if (a.contains("blend"))
-                    style.blend = a["blend"].toString();
-                if (a.contains("mask"))
-                    style.mask = a["mask"].toString();
+                p.clips.last().style = VideoStyle::parse(v["appearance"].toObject(), schema);
             }
             if (v.contains("motion")) {
                 auto keys = v["motion"].toArray();
                 check(schema >= 9 && !keys.empty() && keys.size() <= 100, "Invalid video motion track");
                 for (auto item : keys) {
                     auto k = item.toObject();
+                    check(!k.contains("spin") || (schema >= 12 && k["spin"].isDouble()),
+                          "Rotation keys require schema 12");
                     check(schema >= 10 || !k.contains("curve"), "Video easing requires schema 10");
                     p.clips.last().motion.append(
                         VideoKey{k["percent"].toInt(-1), k["x"].toDouble(-1), k["y"].toDouble(-1),
                                  k["scale"].toDouble(-1), k["opacity"].toDouble(-1),
-                                 k.contains("curve") ? k["curve"].toString() : QString("Smooth")});
+                                 k.contains("curve") ? k["curve"].toString() : QString("Smooth"),
+                                 k["spin"].toDouble()});
                 }
             }
         }

@@ -21,14 +21,14 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.5.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.6.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
 Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.5.0" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.6.0" Journey
 ```
 
 ## Narration monitoring
@@ -88,3 +88,7 @@ The layered suite verifies five distinct curve samples, common endpoints, invali
 ## Version 2.5 video appearance
 
 The layered suite compares the output of all three masks, rotation, cropping, desaturation, Screen and Multiply against the original. It rejects malformed appearance fields and older schemas with appearance, checks rotated handle gestures and compares all settings after a package round trip. For a manual check open a two-layer project, edit Appearance, set a rotation and mask and click Preview midpoint. Reset and Cancel should leave the saved project unchanged. Confirm both dialogs, reopen and compare the rotated outlines with the image away from transitions.
+
+## Version 2.6 video masks and rotation
+
+Core tests check signed multi-turn interpolation, .ozlook persistence and malformed preset rejection. The layered suite checks a keyed source against the underlying layer, hard and feathered polygon output, rotation samples, invalid fields, schema gating and package round trips. In Appearance draw a polygon, enable the key and verify Preview midpoint, Reset, Cancel and Save. Reopen the project and load its preset onto a second clip.

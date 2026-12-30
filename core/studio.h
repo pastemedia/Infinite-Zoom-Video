@@ -44,17 +44,55 @@ struct VideoKey {
     int percent;
     double x, y, scale, opacity;
     QString curve = "Smooth";
+    double spin = 0;
 };
 struct VideoStyle {
     double rotation = 0, left = 0, top = 0, right = 0, bottom = 0;
     double exposure = 0, warmth = 0, gamma = 1, contrast = 1, saturation = 1;
     QString mask = "None", blend = "Normal";
+    QPolygonF polygon{};
+    double feather = 0, tolerance = .18, softness = .08;
+    QString keyColor;
+    bool advanced() const {
+        return !polygon.empty() || feather != 0 || !keyColor.isEmpty() || tolerance != .18 ||
+               softness != .08;
+    }
+    Obj json() const;
+    static VideoStyle parse(Obj a, int schema);
+    void savePreset(const QString &path) const;
+    static VideoStyle loadPreset(const QString &path);
     bool operator==(const VideoStyle &) const = default;
-    static QStringList masks() { return {"None", "Ellipse", "Rounded", "Diamond"}; }
+    static QStringList masks() { return {"None", "Ellipse", "Rounded", "Diamond", "Polygon"}; }
     static QStringList blends() {
         return {"Normal", "Multiply", "Screen", "Overlay", "Darken", "Lighten", "Difference"};
     }
     void validate() const {
+        check(feather >= 0 && feather <= .5 && tolerance >= 0 && tolerance <= 1 && softness >= 0 &&
+                  softness <= 1,
+              "Invalid feather or key settings");
+        check(keyColor.isEmpty() || QRegularExpression("^#[0-9A-Fa-f]{6}$").match(keyColor).hasMatch(),
+              "Use a six-digit hex key color");
+        check((mask == "Polygon") == !polygon.empty(), "Select Polygon and draw a mask");
+        if (!polygon.empty()) {
+            int n = int(polygon.size());
+            check(n >= 3 && n <= 64, "Use 3 to 64 polygon vertices");
+            double area = 0;
+            for (int i = 0; i < n; ++i) {
+                auto a = polygon[i], b = polygon[(i + 1) % n];
+                QLineF edge(a, b);
+                check(QRectF(0, 0, 1, 1).contains(a) && edge.length() > 1e-5,
+                      "Invalid or duplicate mask point");
+                area += a.x() * b.y() - b.x() * a.y();
+                for (int j = i + 2; j < n; ++j) {
+                    if (i == 0 && j == n - 1)
+                        continue;
+                    check(edge.intersects(QLineF(polygon[j], polygon[(j + 1) % n]), nullptr) !=
+                              QLineF::BoundedIntersection,
+                          "Polygon edges cross");
+                }
+            }
+            check(qAbs(area) > 1e-5, "Polygon has no area");
+        }
         check(rotation >= -180 && rotation <= 180 && left >= 0 && right >= 0 && top >= 0 &&
                   bottom >= 0 && left + right <= .9500000001 && top + bottom <= .9500000001,
               "Crop must retain at least 5% on each axis. Rotation must be within 180 degrees.");
@@ -76,7 +114,16 @@ struct VideoStyle {
     }
     QPainterPath shape(QRectF box) const {
         QPainterPath path;
-        if (mask == "Ellipse")
+        if (mask == "Polygon") {
+            for (const auto &pt : polygon) {
+                auto q = box.topLeft() + QPointF(pt.x() * box.width(), pt.y() * box.height());
+                if (path.elementCount() == 0)
+                    path.moveTo(q);
+                else
+                    path.lineTo(q);
+            }
+            path.closeSubpath();
+        } else if (mask == "Ellipse")
             path.addEllipse(box);
         else if (mask == "Rounded") {
             double r = .18 * qMin(box.width(), box.height());
@@ -116,8 +163,13 @@ struct VideoLayer {
                 else if (b.curve == "Hold")
                     u = u >= 1 ? 1 : 0;
                 auto mix = [u](double l, double r) { return l + (r - l) * u; };
-                return {qRound(t), mix(a.x, b.x), mix(a.y, b.y), mix(a.scale, b.scale),
-                        mix(a.opacity, b.opacity)};
+                return {qRound(t),
+                        mix(a.x, b.x),
+                        mix(a.y, b.y),
+                        mix(a.scale, b.scale),
+                        mix(a.opacity, b.opacity),
+                        "Smooth",
+                        mix(a.spin, b.spin)};
             }
             a = b;
         }

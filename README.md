@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.5.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.5.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.6.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.6.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.5.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.6.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -34,11 +34,17 @@ Choose **Blur 90°**, **180°** or **360°** for increasingly long camera exposu
 
 Choose **Journey → Render exports with OpenGL** or pass `--gpu` to render or batch. The isolated graphics worker rasterizes the artwork layers and returns full-size frames for checkpointing and software encoding. If the first frame fails the worker switches to CPU rendering. Later errors stop the job. Resume with the same renderer or use a new output path. A software graphics driver may be slower. This option is off by default.
 
-Double-click a video strip and choose **Appearance**. Trim the source edges by percentage, rotate clockwise with positive degrees and choose an Ellipse, Rounded or Diamond mask. Cropping recenters the retained pixels without stretching them. Leave at least 5% on each axis. The outline and resize handles follow the rotation.
+Double-click a video strip and choose **Appearance**. Trim the source edges by percentage, rotate clockwise with positive degrees and choose an Ellipse, Rounded, Diamond or Polygon mask. Cropping recenters the retained pixels without stretching them. Leave at least 5% on each axis. The outline and resize handles follow the rotation.
+
+Choose **Draw polygon** to trace the cropped midpoint before rotation. Click to add points in order, drag to move, right-click to remove or click near an edge to insert. Use 3–64 points without crossing edges. Set **feather** to soften the mask inward by up to half its shorter dimension. With no shape selected, feathering follows the crop rectangle.
+
+Enable **Chroma key** and click the color swatch to pick the source color. Increase tolerance to remove a wider range of colors. Increase softness to smooth the transition. The key is sampled before color correction. Use **Preview midpoint** to check the composite.
+
+**Save preset** stores the current appearance in a local .ozlook file. Choose **Load preset** on another clip and confirm both dialogs to apply it. Presets include the polygon, crop, base angle, key, mask, blend and color controls. Footage, timing and motion stay with the project.
 
 Choose Normal, Multiply, Screen, Overlay, Darken, Lighten or Difference to blend with the layers underneath. Adjust exposure in stops, warmth, contrast, saturation and gamma. **Preview midpoint** shows the current draft in the composition. Click it again after adjustments. **Reset** restores the appearance defaults. Choose **OK** and then **Save** to commit, or cancel to discard. These settings apply to the entire clip. The original file stays unchanged.
 
-Double-click a clip and choose **Edit motion**. The layer’s center, fit and opacity set its starting pose. Choose **Add key** and enter a time from 1 to 100% of the clip. Set the new center, fit and opacity, then confirm with **OK** and **Save**. Keys sort by time. Choose the incoming curve on each row. Smooth eases both ends, Linear keeps constant speed, Ease in accelerates, Ease out slows down and Hold jumps on arrival. The last pose holds. Moving or trimming the clip retains the relative timing. Click a green diamond to select its pose. Drag it along the lane to retime it between its neighbours.
+Double-click a clip and choose **Edit motion**. Enter **Spin °** as the signed offset from the base angle at each key. A key at 100% with 360° spins once clockwise from the starting pose. Use −720° for two counterclockwise turns. Use Linear for constant speed. Each key accepts up to four turns either way. The layer’s center, fit and opacity set its starting pose. Choose **Add key** and enter a time from 1 to 100% of the clip. Set the new center, fit and opacity, then confirm with **OK** and **Save**. Keys sort by time. Choose the incoming curve on each row. Smooth eases both ends, Linear keeps constant speed, Ease in accelerates, Ease out slows down and Hold jumps on arrival. The last pose holds. Moving or trimming the clip retains the relative timing. Click a green diamond to select its pose. Drag it along the lane to retime it between its neighbours.
 
 Click the middle of a video strip to select that clip at the playhead. If the playhead is outside the clip it moves to the midpoint. Drag inside the mint outline to move the video or drag any corner to resize it about its center. Release to apply. The outline shows the pose before transition effects. Esc clears the selection. Static clips change throughout. For animated clips, moving or resizing updates the nearest whole percentage of the clip, adding a key if needed. At 0% it edits the starting pose. Use Undo to reverse an edit.
 
@@ -48,7 +54,7 @@ Choose **2×** through **16×** beside Timeline for finer editing. Scroll horizo
 
 Press **Ctrl+Shift+O** to browse thumbnails of up to 12 recent projects. Clear history removes the local list and leaves projects on disk.
 
-A single Cut clip or blur requires version 2.1 or later. Stacked clips and transition effects require 2.2. Video keyframes require 2.3. Curves other than Smooth require 2.4. Non-default video appearance settings require 2.5. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
+A single Cut clip or blur requires version 2.1 or later. Stacked clips and transition effects require 2.2. Video keyframes require 2.3. Curves other than Smooth require 2.4. Non-default video appearance settings require 2.5. Spin, polygon masks, feather and chroma key require 2.6. Saving over an older project creates a versioned manifest backup. Restart incomplete exports from previous versions.
 
 ## Scene color
 

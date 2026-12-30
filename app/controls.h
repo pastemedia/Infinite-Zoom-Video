@@ -1,6 +1,8 @@
 #pragma once
 #include "core/studio.h"
 #include "imagepipe.h"
+#include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -377,8 +379,82 @@ inline bool captionDialog(QWidget *parent, Project &p, int frame) {
     };
     return grid.exec() == QDialog::Accepted;
 }
+class PolygonPad final : public QWidget {
+    int drag = -1;
+    QRectF area() const { return QRectF(rect()).adjusted(10, 10, -10, -10); }
+    QPointF screen(QPointF p) const {
+        return area().topLeft() + QPointF(p.x() * area().width(), p.y() * area().height());
+    }
+    QPointF unit(QPointF p) const {
+        p -= area().topLeft();
+        return {qBound(0., p.x() / area().width(), 1.), qBound(0., p.y() / area().height(), 1.)};
+    }
+
+  public:
+    QPolygonF points;
+    QImage source;
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.fillRect(rect(), QColor("#111923"));
+        p.setRenderHint(QPainter::Antialiasing);
+        if (!source.isNull())
+            p.drawImage(area(), source);
+        p.setPen(QPen(QColor("#6fffd2"), 2));
+        QPolygonF poly;
+        for (auto pt : points)
+            poly << screen(pt);
+        p.setBrush(QColor(15, 109, 118, 75));
+        if (poly.size() > 2)
+            p.drawPolygon(poly);
+        else
+            p.drawPolyline(poly);
+        p.setBrush(QColor("#112831"));
+        for (auto pt : poly)
+            p.drawEllipse(pt, 5, 5);
+    }
+    void mousePressEvent(QMouseEvent *e) override {
+        drag = -1;
+        for (int i = 0; i < points.size(); ++i)
+            if (QLineF(screen(points[i]), e->position()).length() < 9) {
+                if (e->button() == Qt::RightButton)
+                    points.removeAt(i);
+                else
+                    drag = i;
+                update();
+                return;
+            }
+        if (e->button() != Qt::LeftButton || points.size() >= 64)
+            return;
+        drag = int(points.size());
+        if (points.size() >= 3) {
+            double best = 12;
+            for (int i = 0; i < points.size(); ++i) {
+                auto a = screen(points[i]), v = screen(points[(i + 1) % points.size()]) - a;
+                auto u = qBound(0.,
+                                QPointF::dotProduct(e->position() - a, v) /
+                                    qMax(.001, QPointF::dotProduct(v, v)),
+                                1.);
+                double d = QLineF(a + v * u, e->position()).length();
+                if (d < best) {
+                    best = d;
+                    drag = i + 1;
+                }
+            }
+        }
+        points.insert(drag, unit(e->position()));
+        update();
+    }
+    void mouseMoveEvent(QMouseEvent *e) override {
+        if (drag >= 0 && drag < points.size() && (e->buttons() & Qt::LeftButton)) {
+            points[drag] = unit(e->position());
+            update();
+        }
+    }
+    void mouseReleaseEvent(QMouseEvent *) override { drag = -1; }
+};
 inline void appearanceDialog(QWidget *parent, VideoStyle &style,
-                             const std::function<QImage(VideoStyle)> &preview) {
+                             const std::function<QImage(VideoStyle)> &preview,
+                             const std::function<QImage(VideoStyle)> &source) {
     QDialog d(parent);
     d.setWindowTitle("Video appearance");
     auto layout = new QVBoxLayout(&d);
@@ -388,9 +464,11 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     columns->addLayout(form);
     auto view = new QLabel("Preview the middle frame of this clip");
     view->setAlignment(Qt::AlignCenter);
-    view->setFixedSize(440, 320);
+    view->setFixedSize(440, 248);
     view->setStyleSheet("background:#10151b;color:#a3bbcd;");
-    columns->addWidget(view);
+    auto side = new QVBoxLayout;
+    columns->addLayout(side);
+    side->addWidget(view);
     auto rotation = number(style.rotation, -180, 180);
     auto left = number(style.left * 100, 0, 95), right = number(style.right * 100, 0, 95);
     auto top = number(style.top * 100, 0, 95), bottom = number(style.bottom * 100, 0, 95);
@@ -415,6 +493,36 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
     form->addRow("Contrast", contrast);
     form->addRow("Saturation", saturation);
     form->addRow("Gamma", gamma);
+    auto extras = new QFormLayout;
+    side->addLayout(extras);
+    QPolygonF polygon = style.polygon;
+    auto draw = new QPushButton("Draw polygon…");
+    auto feather = number(style.feather * 100, 0, 50);
+    extras->addRow(draw, feather);
+    feather->setSuffix("% feather");
+    auto key = new QCheckBox("Chroma key");
+    key->setChecked(!style.keyColor.isEmpty());
+    auto color = new QPushButton;
+    auto setColor = [&](QString name) {
+        color->setText(name);
+        color->setStyleSheet("border-left: 24px solid " + name + ";");
+    };
+    setColor(key->isChecked() ? style.keyColor : "#00ff00");
+    QObject::connect(color, &QPushButton::clicked, &d, [&] {
+        auto chosen = QColorDialog::getColor(QColor(color->text()), &d, "Key color",
+                                             QColorDialog::DontUseNativeDialog);
+        if (chosen.isValid()) {
+            setColor(chosen.name());
+            key->setChecked(true);
+        }
+    });
+    extras->addRow(key, color);
+    auto tolerance = number(style.tolerance * 100, 0, 100);
+    auto softness = number(style.softness * 100, 0, 100);
+    extras->addRow("Key tolerance (%)", tolerance);
+    extras->addRow("Key softness (%)", softness);
+    auto load = new QPushButton("Load preset…"), save = new QPushButton("Save preset…");
+    extras->addRow(load, save);
     auto msg = new QLabel;
     msg->setWordWrap(true);
     layout->addWidget(msg);
@@ -430,6 +538,13 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
         a.top = top->value() / 100;
         a.bottom = bottom->value() / 100;
         a.mask = mask->currentText();
+        if (a.mask == "Polygon")
+            a.polygon = polygon;
+        a.feather = feather->value() / 100;
+        if (key->isChecked())
+            a.keyColor = color->text();
+        a.tolerance = tolerance->value() / 100;
+        a.softness = softness->value() / 100;
         a.blend = blend->currentText();
         a.exposure = exposure->value();
         a.warmth = warmth->value();
@@ -447,16 +562,108 @@ inline void appearanceDialog(QWidget *parent, VideoStyle &style,
             msg->setText(QString::fromUtf8(e.what()));
         }
     });
-    QObject::connect(bar->button(QDialogButtonBox::Reset), &QPushButton::clicked, &d, [&] {
-        for (auto b : {rotation, left, right, top, bottom, exposure, warmth})
-            b->setValue(0);
-        for (auto b : {contrast, saturation, gamma})
-            b->setValue(1);
-        mask->setCurrentIndex(0);
-        blend->setCurrentIndex(0);
+    auto fill = [&](const VideoStyle &a) {
+        rotation->setValue(a.rotation);
+        left->setValue(a.left * 100);
+        right->setValue(a.right * 100);
+        top->setValue(a.top * 100);
+        bottom->setValue(a.bottom * 100);
+        exposure->setValue(a.exposure);
+        warmth->setValue(a.warmth);
+        contrast->setValue(a.contrast);
+        saturation->setValue(a.saturation);
+        gamma->setValue(a.gamma);
+        polygon = a.polygon;
+        mask->setCurrentText(a.mask);
+        blend->setCurrentText(a.blend);
+        feather->setValue(a.feather * 100);
+        tolerance->setValue(a.tolerance * 100);
+        softness->setValue(a.softness * 100);
+        setColor(a.keyColor.isEmpty() ? "#00ff00" : a.keyColor);
+        key->setChecked(!a.keyColor.isEmpty());
         view->setText("Preview the middle frame of this clip");
         msg->clear();
+    };
+    QObject::connect(draw, &QPushButton::clicked, &d, [&] {
+        QDialog editor(&d);
+        editor.setWindowTitle("Polygon mask");
+        auto l = new QVBoxLayout(&editor);
+        l->addWidget(new QLabel(
+            "Click to add points. Drag to move. Right-click to remove. Click an edge to insert."));
+        auto pad = new PolygonPad;
+        pad->points = polygon;
+        try {
+            VideoStyle crop;
+            crop.left = left->value() / 100;
+            crop.right = right->value() / 100;
+            crop.top = top->value() / 100;
+            crop.bottom = bottom->value() / 100;
+            crop.validate();
+            pad->source = source(crop);
+        } catch (const std::exception &e) {
+            delete pad;
+            msg->setText(QString::fromUtf8(e.what()));
+            return;
+        }
+        pad->setFixedSize(
+            pad->source.size().scaled(620, 390, Qt::KeepAspectRatio).expandedTo({80, 80}) +
+            QSize(20, 20));
+        l->addWidget(pad, 0, Qt::AlignCenter);
+        auto error = new QLabel;
+        l->addWidget(error);
+        auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        l->addWidget(buttons);
+        auto clear = buttons->addButton("Clear points", QDialogButtonBox::ActionRole);
+        QObject::connect(clear, &QPushButton::clicked, &editor, [&] {
+            pad->points.clear();
+            pad->update();
+        });
+        QObject::connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
+        QObject::connect(buttons, &QDialogButtonBox::accepted, &editor, [&] {
+            try {
+                VideoStyle test;
+                test.mask = "Polygon";
+                test.polygon = pad->points;
+                test.validate();
+                polygon = test.polygon;
+                mask->setCurrentText("Polygon");
+                editor.accept();
+            } catch (const std::exception &e) {
+                error->setText(QString::fromUtf8(e.what()));
+            }
+        });
+        editor.exec();
     });
+    QObject::connect(load, &QPushButton::clicked, &d, [&] {
+        auto path =
+            QFileDialog::getOpenFileName(&d, "Load appearance", {}, "Omega appearance (*.ozlook)");
+        if (path.isEmpty())
+            return;
+        try {
+            fill(VideoStyle::loadPreset(path));
+        } catch (const std::exception &e) {
+            msg->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    QObject::connect(save, &QPushButton::clicked, &d, [&] {
+        try {
+            auto a = read();
+            QFileDialog picker(&d, "Save appearance");
+            picker.setAcceptMode(QFileDialog::AcceptSave);
+            picker.setNameFilter("Omega appearance (*.ozlook)");
+            picker.setDefaultSuffix("ozlook");
+            if (!picker.exec())
+                return;
+            auto path = picker.selectedFiles().first();
+            check(path.endsWith(".ozlook", Qt::CaseInsensitive), "Use the .ozlook extension");
+            a.savePreset(path);
+            msg->setText("Appearance preset saved.");
+        } catch (const std::exception &e) {
+            msg->setText(QString::fromUtf8(e.what()));
+        }
+    });
+    QObject::connect(bar->button(QDialogButtonBox::Reset), &QPushButton::clicked, &d,
+                     [&] { fill(VideoStyle{}); });
     QObject::connect(bar, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     QObject::connect(bar, &QDialogButtonBox::accepted, &d, [&] {
         try {
@@ -515,11 +722,11 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
         QDialog d(&dialog);
         d.setWindowTitle("Video keyframes");
         auto layout = new QVBoxLayout(&d);
-        layout->addWidget(
-            new QLabel("Layer settings define 0%. Each curve controls how the clip reaches that key."));
-        auto table = new QTableWidget(0, 6);
+        layout->addWidget(new QLabel("Spin adds degrees to the base rotation. Each curve controls how "
+                                     "the clip reaches that key."));
+        auto table = new QTableWidget(0, 7);
         table->setHorizontalHeaderLabels(
-            {"Time %", "Center X %", "Center Y %", "Fit %", "Opacity %", "Curve"});
+            {"Time %", "Center X %", "Center Y %", "Fit %", "Opacity %", "Curve", "Spin °"});
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         table->verticalHeader()->setDefaultSectionSize(38);
         layout->addWidget(table);
@@ -535,6 +742,7 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
             curve->addItems(VideoKey::curves());
             curve->setCurrentText(k.curve);
             table->setCellWidget(r, 5, curve);
+            table->setCellWidget(r, 6, number(k.spin, -1440, 1440));
             table->setCurrentCell(r, 0);
             table->scrollToBottom();
         };
@@ -575,13 +783,14 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
                 }
                 keys.insert(at, {at, value(r, 1) / 100, value(r, 2) / 100, value(r, 3) / 100,
                                  value(r, 4) / 100,
-                                 static_cast<QComboBox *>(table->cellWidget(r, 5))->currentText()});
+                                 static_cast<QComboBox *>(table->cellWidget(r, 5))->currentText(),
+                                 value(r, 6)});
             }
             v.motion = keys.values();
             labelMotion();
             d.accept();
         });
-        d.resize(780, 370);
+        d.resize(880, 370);
         d.exec();
     });
     auto effect = new QComboBox;
@@ -650,11 +859,23 @@ inline bool videoDialog(QWidget *parent, Project &p, int &frame, int index) {
         return edited;
     };
     QObject::connect(appearance, &QPushButton::clicked, &dialog, [&] {
-        appearanceDialog(&dialog, v.style, [&](VideoStyle a) {
-            auto draft = buildDraft(a);
-            auto size = QSize(draft.w, draft.h).scaled(440, 320, Qt::KeepAspectRatio);
-            return ImagePipe::frame(draft, (v.first + v.last - 1) / 2, size, true);
-        });
+        appearanceDialog(
+            &dialog, v.style,
+            [&](VideoStyle a) {
+                auto draft = buildDraft(a);
+                auto size = QSize(draft.w, draft.h).scaled(440, 248, Qt::KeepAspectRatio);
+                return ImagePipe::frame(draft, (v.first + v.last - 1) / 2, size, true);
+            },
+            [&](VideoStyle crop) {
+                auto draft = buildDraft(crop);
+                auto clip = draft.clips[order->value() - 1];
+                clip.trim += (clip.last - clip.first - 1) / 2 / double(p.fps);
+                clip.last = clip.first + 1;
+                clip.scale = 1;
+                VideoReader reader;
+                auto image = reader.read(clip, p.fps, 0, {960, 640}, false);
+                return image.copy(crop.crop(image.size()).toAlignedRect());
+            });
     });
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         try {

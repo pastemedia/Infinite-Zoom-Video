@@ -1,3 +1,10 @@
+# 2.6.0 • Animated rotation and video masks
+
+- Animate signed turns with per-key easing.
+- Draw polygon masks on a cropped source frame and feather the edges.
+- Key a color before grading, with adjustable tolerance and softness.
+- Save and load appearance presets across projects.
+
 # 2.5.0 • Video appearance
 
 - Crop and rotate individual clips, apply a shape mask and select a blend mode.

@@ -118,3 +118,13 @@ Non-default video appearance selects schema 11. The optional appearance object o
 | contrast, saturation | 0 to 3 | 1 |
 
 Scene and video grading share a lookup table implementation. The decoded layer is graded on a detached image when necessary. The crop retains pixel scale and is centered on the animated pose. Rotation is about that center. Wipe and mask paths intersect in the rotated coordinate system. Slide travel accounts for the rotated bounds. Blend and opacity apply before captions. The canvas displays the cropped, rotated placement before transitions.
+
+## Video motion and mattes in 2.6
+
+Schema 12 adds optional spin to motion keys. The signed degree offset ranges from −1440 to 1440 and starts at zero. It uses the incoming key curve without wrapping. The compositor adds the result to the base rotation. Zero offsets and default matte controls retain earlier schemas.
+
+The appearance object supports Polygon with 3–64 normalized coordinate pairs in polygon. Coordinates are relative to the cropped rectangle before rotation. Feather ranges from 0 to 0.5 of the shorter cropped side. The renderer rasterizes the shape in source space and uses a two-pass chamfer distance and smoothstep for inward falloff.
+
+An optional keyColor string uses #RRGGBB. Tolerance and softness each range from 0 to 1 and default to 0.18 and 0.08. These fields use lowercase names in JSON. The normalized Euclidean distance in decoded RGB controls alpha before grading. The key and feather multiply, and the graded image uses premultiplied alpha before blending.
+
+A local .ozlook preset is a JSON object containing omegaAppearance (integer 1) and appearance. Reads are limited to 64 KiB. The editor uses the same validation as a schema 12 project and writes atomically. Loaded settings are embedded in the clip.

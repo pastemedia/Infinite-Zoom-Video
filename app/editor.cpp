@@ -1010,6 +1010,7 @@ class Editor : public QMainWindow {
             pose.percent = v.motion.empty() ? 0 : qRound(100. * (frame - v.first) / qMax(1, span));
         canvas->media = size;
         canvas->appearance = v.style;
+        canvas->appearance.rotation += pose.spin;
         canvas->pose = pose;
         canvas->layer = i;
         canvas->setFocus();
@@ -2280,7 +2281,7 @@ class Editor : public QMainWindow {
             if (project.clips[i].motion.first().x <= clip.motion.first().x)
                 return false;
             auto box = canvas->videoBox();
-            auto corner = clip.style.transform(box.center()).map(box.bottomRight());
+            auto corner = canvas->appearance.transform(box.center()).map(box.bottomRight());
             gesture(corner, corner + (corner - box.center()) * .1);
             if (project.clips[i].motion.first().scale <= clip.motion.first().scale)
                 return false;

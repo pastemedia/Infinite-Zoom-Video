@@ -142,6 +142,38 @@ with tempfile.TemporaryDirectory() as temp:
     run('unpack', '--project', root / 'looks.ozmp', '--out', root / 'looks.ozm')
     reopened = json.loads(run('inspect', '--project', root / 'looks.ozm'))
     assert reopened['schemaVersion'] == 11 and reopened['clips'][1]['appearance'] == style
+    poly = dict(mask='Polygon', polygon=[[.1, .2], [.9, .1], [.65, .9], [.15, .7]])
+    turn = dict(clips[1], motion=[dict(key, scale=.5, x=.5, y=.5, opacity=1, spin=90)])
+    for clip in [turn, styled(**poly), styled(feather=.1), styled(keyColor='#0000ff')]:
+        save([clip])
+        run('validate', '--project', folder, code=2)
+    project['schemaVersion'] = 12
+    for invalid in [dict(mask='Polygon'), dict(mask='Polygon', polygon=[[0,0],[1,1],[1,0],[0,1]]),
+                    dict(polygon=[[0,0],[1,0],[0,1]]), dict(feather=.6), dict(keyColor='blue'),
+                    dict(softness=-.1), dict(tolerance=1.1)]:
+        save([styled(**invalid)])
+        run('validate', '--project', folder, code=2)
+    save([dict(clips[0], motion=[dict(key, spin=1500)])])
+    run('validate', '--project', folder, code=2)
+    save([clips[0], styled(keyColor='#0000ff', tolerance=.1, saturation=0)])
+    assert sequence('keyed') == red
+    save([clips[0], styled(**poly)])
+    hard = sequence('polygon')
+    save([clips[0], styled(**poly, feather=.12)])
+    soft = sequence('feather')
+    assert len({blue[10], red[10], hard[10], soft[10]}) == 4
+    save([clips[0], turn])
+    rotated = sequence('rotation')
+    assert rotated[0] == blue[0] and rotated[10] != blue[10] and rotated[-1] != blue[-1]
+    save([clips[0], dict(turn, appearance=dict(**poly, feather=.1, keyColor='#00ff00'))])
+    run(folder, '--layers-test', '-platform', 'offscreen')
+    run('package', '--project', folder, '--out', root / 'effects.ozmp')
+    run('unpack', '--project', root / 'effects.ozmp', '--out', root / 'effects.ozm')
+    restored = json.loads(run('inspect', '--project', root / 'effects.ozm'))
+    assert restored['schemaVersion'] == 12
+    assert restored['clips'][1]['motion'][0]['spin'] == 90
+    assert restored['clips'][1]['appearance']['polygon'] == poly['polygon']
+    print('PASS: polygon, feather, source color key, animated rotation and package')
     print('PASS: rotation, crop, masks, blending, color, rotated handles and package')
     print('PASS: easing, posters, key dragging, canvas move and resize, undo')
     print('PASS: video keyframes, timeline zoom and transition handles')

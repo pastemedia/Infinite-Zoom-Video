@@ -340,6 +340,24 @@ int main(int argc, char **argv) {
     try {
         QTemporaryDir d;
         check(d.isValid(), "temp");
+        auto preset = d.filePath("roundtrip.ozlook");
+        VideoStyle look;
+        look.mask = "Polygon";
+        look.polygon = {{.1, .1}, {.8, .1}, {.5, .9}};
+        look.feather = .12;
+        look.keyColor = "#11ff22";
+        look.softness = .04;
+        look.tolerance = .1;
+        look.savePreset(preset);
+        check(VideoStyle::loadPreset(preset) == look, "Appearance preset round trip");
+        writeFile(preset, "{}");
+        fails([&] { VideoStyle::loadPreset(preset); });
+        VideoLayer turn;
+        turn.first = 10;
+        turn.last = 31;
+        turn.motion = {{100, .5, .5, .5, 1, "Linear", -720}};
+        check(turn.at(10).spin == 0 && turn.at(15).spin == -180 && turn.at(30).spin == -720,
+              "Signed rotation interpolation");
         templateTests(d);
         creationTests(d);
         cacheTests(d);

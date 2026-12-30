@@ -588,9 +588,78 @@ static void gradeImage(QImage &out, const Settings &scene, QRect region,
     }
 }
 
+// Approximate inward distance with two chamfer passes. A zero border includes
+// the edges of the source when the mask reaches the canvas boundary.
+static QImage featherMask(const VideoStyle &style, QSize size) {
+    QImage mask(size, QImage::Format_Alpha8);
+    check(!mask.isNull(), "Cannot allocate video matte");
+    mask.fill(0);
+    auto crop = style.crop(size);
+    {
+        QPainter p(&mask);
+        p.fillPath(style.shape(crop), Qt::white);
+    }
+    int w = size.width(), h = size.height(), stride = w + 2;
+    QVector<quint16> distance(stride * (h + 2), 0);
+    auto *d = distance.data();
+    for (int y = 0; y < h; ++y) {
+        auto row = mask.constScanLine(y);
+        for (int x = 0, i = (y + 1) * stride + 1; x < w; ++x, ++i)
+            if (row[x])
+                d[i] = std::min(
+                    {d[i - 1] + 3, d[i - stride] + 3, d[i - stride - 1] + 4, d[i - stride + 1] + 4});
+    }
+    double width = qMax(1., style.feather * qMin(crop.width(), crop.height()));
+    for (int y = h - 1; y >= 0; --y) {
+        auto row = mask.scanLine(y);
+        for (int x = w - 1, i = (y + 1) * stride + w; x >= 0; --x, --i) {
+            if (!d[i])
+                continue;
+            d[i] = std::min({int(d[i]), d[i + 1] + 3, d[i + stride] + 3, d[i + stride - 1] + 4,
+                             d[i + stride + 1] + 4});
+            double u = qMin(1., (d[i] / 3. - .5) / width);
+            row[x] = qRound(255 * u * u * (3 - 2 * u));
+        }
+    }
+    return mask;
+}
+static void prepareVideo(QImage &layer, const VideoStyle &style) {
+    if (!style.feather && style.keyColor.isEmpty()) {
+        gradeImage(layer, style, layer.rect());
+        return;
+    }
+    QImage original = layer;
+    gradeImage(layer, style, layer.rect());
+    auto mask = style.feather ? featherMask(style, layer.size()) : QImage{};
+    QColor key(style.keyColor);
+    QImage result(layer.size(), QImage::Format_ARGB32_Premultiplied);
+    check(!result.isNull(), "Cannot allocate keyed video");
+    for (int y = 0; y < layer.height(); ++y) {
+        auto raw = reinterpret_cast<const QRgb *>(original.constScanLine(y));
+        auto graded = reinterpret_cast<const QRgb *>(layer.constScanLine(y));
+        auto dst = reinterpret_cast<QRgb *>(result.scanLine(y));
+        auto alpha = mask.isNull() ? nullptr : mask.constScanLine(y);
+        for (int x = 0; x < layer.width(); ++x) {
+            int a = alpha ? alpha[x] : 255;
+            if (key.isValid() && a) {
+                int r = qRed(raw[x]) - key.red(), g = qGreen(raw[x]) - key.green(),
+                    b = qBlue(raw[x]) - key.blue();
+                double delta = std::sqrt((r * r + g * g + b * b) / (3. * 255 * 255)) - style.tolerance;
+                if (delta <= 0)
+                    a = 0;
+                else if (delta < style.softness) {
+                    double u = delta / style.softness;
+                    a = qRound(a * u * u * (3 - 2 * u));
+                }
+            }
+            dst[x] = qPremultiply(qRgba(qRed(graded[x]), qGreen(graded[x]), qBlue(graded[x]), a));
+        }
+    }
+    layer = result;
+}
 static void compositeVideo(QPainter &p, const VideoStyle &style, QImage layer, QRectF box, double enter,
                            double leave, const QString &effect, QSize size) {
-    gradeImage(layer, style, layer.rect());
+    prepareVideo(layer, style);
     auto src = style.crop(layer.size());
     auto c = box.center();
     box.setSize(style.crop(box.size()).size());
@@ -796,13 +865,15 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
         box.moveCenter({size.width() * pose.x, size.height() * pose.y});
         QPainter painter(&out);
         painter.setOpacity(pose.opacity * ((v.effect == "Fade" || v.effect == "Zoom") ? amount : 1.));
-        if (v.style != VideoStyle{}) {
+        auto style = v.style;
+        style.rotation += pose.spin;
+        if (style != VideoStyle{}) {
             if (v.effect == "Zoom") {
                 auto c = box.center();
                 box.setSize(box.size() * (.65 + .35 * amount));
                 box.moveCenter(c);
             }
-            compositeVideo(painter, v.style, layer, box, enter, leave, v.effect, size);
+            compositeVideo(painter, style, layer, box, enter, leave, v.effect, size);
             continue;
         }
         if (v.effect == "Wipe")
