@@ -164,3 +164,9 @@ Projects use schema 16 and appearance files use version 5 when any mask uses han
 Base and additional masks support an optional incoming array in the same local coordinates as handles. Without it the incoming control mirrors the outgoing control. A handleKeys array contains strictly increasing percent values matching existing polygon poses, each with controls containing all outgoing pairs followed by all incoming pairs. Coefficients interpolate linearly from the base through the keyed poses and hold after the last key. Absent base controls represent straight edges.
 
 maskOpacity defaults to 1. Optional opacityKeys holds up to 16 increasing percent and opacity pairs, interpolated linearly and held at the end. Opacity in [0,1] multiplies the individual shape coverage before combination. Optional featherRamp contains a boolean vertical and an end fraction in [0,0.5]. Width varies linearly across the cropped source from the animated feather to the end fraction before video rotation. All these features require preset version 6. The preset reader accepts up to 1 MiB.
+
+## Endless camera in schema 18
+
+A non-default camera writes an optional top-level `endless` object. It contains integer `cycles` (1–12), boolean `outward`, normalized `x` and `y` (±0.25), `pulse` (0–2 stops), `roll` (±20 degrees), `parallax` (0–2) and `depth` (eight signed multipliers from −2 to 2 in overlay order). Projects without it retain one inward cycle with no added motion. Templates carry the same object.
+
+Only Loop activates this transform. The route wraps fractional frame time, including negative shutter samples, and reverses phase for outward travel. Each cycle allocates its own holds. The camera uses sine and cosine for pan, sinusoidal roll, a constant safety crop and a cosine zoom envelope. Overlay displacement and scale are relative to the local scene before nesting. The project clock continues to drive timed media independently.

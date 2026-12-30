@@ -4,7 +4,7 @@ import subprocess
 import uuid
 import xml.etree.ElementTree as ET
 
-version = '2.12.0'
+version = '2.13.0'
 name = 'Omega Infinite Zoom Studio'
 upgrade = uuid.UUID('af72001c-9c8c-43ea-bcdc-3bf201119b54')
 work = Path('build/win')

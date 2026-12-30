@@ -733,7 +733,8 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
     auto &steps = r.steps;
     QImage out(size, QImage::Format_RGB32);
     out.fill(0xff10141a);
-    QTransform matrix = camera(steps[start], size, u);
+    const double phase = r.phase(frame);
+    QTransform matrix = camera(steps[start], size, u) * r.endless.motion(size, phase);
     QRectF canvas(QPointF(), QSizeF(size.width(), size.height()));
     QPainterPath clip;
     clip.addRect(canvas);
@@ -761,7 +762,10 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                 p.setViewport(-region.left(), -region.top(), size.width(), size.height());
                 p.setWindow(QRect(QPoint(), size));
                 p.setClipPath(clip);
-                p.setTransform(matrix);
+                auto model = matrix;
+                if (k >= 0 && r.endless.parallax && r.endless.depth[k] != 0)
+                    model = r.endless.motion(size, phase, r.endless.depth[k]) * matrix;
+                p.setTransform(model);
                 drawAsset(p, k < 0 ? scene.file : scene.overlays[k], scene.fit);
             };
             if (acceleratedLayer)

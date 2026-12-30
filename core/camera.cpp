@@ -69,6 +69,8 @@ static QTransform warp(const QPolygonF &q, QSize size) {
 
 Route::Route(const Project &p) : mode(p.mode), frames(p.count()) {
     p.validate();
+    if (mode == "Loop")
+        endless = p.endless;
     steps = p.routes.value(p.active);
     int n = steps.size() - (mode != "Loop");
     double sum = 0, holds = 0;
@@ -81,7 +83,7 @@ Route::Route(const Project &p) : mode(p.mode), frames(p.count()) {
         sum += weights.last();
         holds += s.hold;
     }
-    double length = p.seconds / (mode == "Ping-pong" ? 2. : 1.);
+    double length = p.seconds / (mode == "Ping-pong" ? 2. : double(endless.cycles));
     check(holds < length, "Holds exceed route duration");
     double time = 0;
     for (int i = 0; i < n; i++) {
@@ -103,10 +105,43 @@ Route::Route(const Project &p) : mode(p.mode), frames(p.count()) {
             tangents << 2 * length * speed[a] * speed[b] / (speed[a] + speed[b]);
     }
 }
+double Route::phase(double frame) const {
+    if (mode != "Loop")
+        return qBound(0., frame / frames, 1.);
+    double t = std::fmod(frame * endless.cycles, double(frames)) / frames;
+    if (endless.outward)
+        t = -t;
+    return t < 0 ? t + 1 : t;
+}
+QTransform EndlessCamera::motion(QSize size, double phase, double plane) const {
+    if (!x && !y && !pulse && !roll)
+        return {};
+    double theta = phase * 6.283185307179586;
+    double wave = std::sin(theta), swell = (1 - std::cos(theta)) * .5;
+    double w = size.width(), h = size.height();
+    // A constant safety crop covers every pan and roll without pumping at turns.
+    double margin = 1 + std::sin(qDegreesToRadians(std::abs(roll))) * qMax(w / h, h / w);
+    double zoom = margin * (1 + 2 * qMax(qAbs(x), qAbs(y))) * std::exp2(pulse * swell);
+    double dx = x * w * wave, dy = y * h * std::cos(theta);
+    if (plane != 0) {
+        // Extra displacement in scene space keeps each nested plane attached to its portal.
+        double strength = parallax * plane;
+        double z = std::exp2(.25 * strength * pulse * swell);
+        return QTransform()
+            .translate(w / 2 - strength * dx, h / 2 - strength * dy)
+            .scale(z, z)
+            .translate(-w / 2, -h / 2);
+    }
+    return QTransform()
+        .translate(w / 2, h / 2)
+        .rotate(roll * wave)
+        .scale(zoom, zoom)
+        .translate(-w / 2 - dx, -h / 2 - dy);
+}
 Pose Route::at(double frame) const {
     if (ends.empty())
         return {0, 0};
-    double t = qBound(0., frame / frames, 1.);
+    double t = phase(frame);
     if (mode == "Reverse")
         t = 1 - t;
     if (mode == "Ping-pong")

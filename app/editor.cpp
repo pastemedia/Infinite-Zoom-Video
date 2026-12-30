@@ -1253,14 +1253,26 @@ class Editor : public QMainWindow {
                             hi = t;
                     }
                     double pos = r.ends[i] - r.moves[i] * (1 - lo);
-                    if (r.mode == "Ping-pong")
+                    if (r.mode == "Loop") {
+                        for (int cycle = 0; cycle < r.endless.cycles; ++cycle)
+                            ribbon->markers
+                                << (cycle + (r.endless.outward ? 1 - pos : pos)) / r.endless.cycles;
+                    } else if (r.mode == "Ping-pong")
                         ribbon->markers << pos / 2 << 1 - pos / 2;
                     else
                         ribbon->markers << (r.mode == "Reverse" ? 1 - pos : pos);
                 }
             if (!count)
                 append(0, 1);
-            else if (r.mode == "Reverse") {
+            else if (r.mode == "Loop") {
+                for (int cycle = 0; cycle < r.endless.cycles; ++cycle) {
+                    for (int j = 0; j < count; ++j) {
+                        int i = r.endless.outward ? count - 1 - j : j;
+                        double end = r.endless.outward ? 1 - (i ? r.ends[i - 1] : 0) : r.ends[i];
+                        append(i, (cycle + end) / r.endless.cycles);
+                    }
+                }
+            } else if (r.mode == "Reverse") {
                 for (int i = count - 1; i >= 0; i--)
                     append(i + 1, 1 - (i ? r.ends[i - 1] : 0));
             } else {
@@ -1352,6 +1364,7 @@ class Editor : public QMainWindow {
         Project p = project;
         if (edit) {
             auto &v = p.steps();
+            p.endless = {};
             if (p.mode == "Loop")
                 std::rotate(v.begin(), v.begin() + row(), v.end());
             else {
@@ -1693,6 +1706,19 @@ class Editor : public QMainWindow {
                 },
                 Qt::QueuedConnection);
         });
+    }
+    void endlessCamera() {
+        if (steps().empty()) {
+            note("Import artwork or open the Endless demo first.");
+            return;
+        }
+        stop();
+        auto draft = project;
+        if (endlessDialog(this, draft, timeline->value())) {
+            change([&] { project = draft; }, true);
+            seek(0);
+            note("Endless camera applied. Space plays the loop. Check loop reviews the seam.");
+        }
     }
     void checkLoop() {
         if (project.mode != "Loop" && project.mode != "Ping-pong") {
@@ -2675,6 +2701,8 @@ class Editor : public QMainWindow {
             "Perspective and edge colors…", this, [&] { alignPortal({}, true); },
             QKeySequence("Ctrl+Shift+P"));
         tools->addAction("Align portal…", this, [&] { alignPortal(); }, QKeySequence("Ctrl+Shift+A"));
+        tools->addAction(
+            "Endless camera…", this, [&] { endlessCamera(); }, QKeySequence("Ctrl+Shift+K"));
         tools->addAction("Check loop", this, [&] { checkLoop(); });
         tools->addAction("Import folder…", this, [&] {
             auto path = QFileDialog::getExistingDirectory(this, "Artwork folder");
@@ -2834,9 +2862,9 @@ class Editor : public QMainWindow {
         button(nav, "Route map", [&] { graph(); });
         button(nav, "Check quality", [&] { review(); });
         button(nav, "Open demo", [&] {
-            auto choice =
-                QInputDialog::getItem(this, "Examples", "Choose an illustration",
-                                      {"Journey", "InfiniteBook", "Five", "Canal", "Window"}, 0, false);
+            auto choice = QInputDialog::getItem(
+                this, "Examples", "Choose an illustration",
+                {"Journey", "Endless", "InfiniteBook", "Five", "Canal", "Window"}, 0, false);
             if (choice.isEmpty())
                 return;
             auto root = QCoreApplication::applicationDirPath() + "/examples/";
@@ -2900,6 +2928,9 @@ class Editor : public QMainWindow {
             }
         });
         button(transport, "Align…", [&] { alignPortal(); })->setToolTip("Align portal (Ctrl+Shift+A)");
+        button(transport, "Endless…", [&] {
+            endlessCamera();
+        })->setToolTip("Pan, zoom, parallax and looping (Ctrl+Shift+K)");
         button(transport, "Check loop", [&] { checkLoop(); });
         transport->addStretch();
         bar->insertWidget(1, qualityInfo);

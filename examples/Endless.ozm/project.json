@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 18,
+  "id": "Endless",
+  "width": 1920,
+  "height": 1080,
+  "fps": 24,
+  "seconds": 12,
+  "active": "main",
+  "mode": "Loop",
+  "scenes": [
+    {
+      "id": "Lagoon",
+      "uri": "Lagoon.svg",
+      "sha256": "7d025944bfaab9ad1b6d26daa8c53ec56506d8705c9c276c65608cad549e5b7f",
+      "overlays": [
+        "Lagoon-Pines.svg",
+        "Lagoon-Lights.svg"
+      ]
+    },
+    {
+      "id": "Ember",
+      "uri": "Ember.svg",
+      "sha256": "b04e261ebbb7a47c4bfa3c8aabeb13f924018c0554e74674bc082399d679a9e4",
+      "overlays": [
+        "Ember-Pines.svg",
+        "Ember-Lights.svg"
+      ]
+    },
+    {
+      "id": "Indigo",
+      "uri": "Indigo.svg",
+      "sha256": "15a2882bbaf1272ffcbd5913b90f22d743de803e03b862b10ce550425162a2d9",
+      "overlays": [
+        "Indigo-Pines.svg",
+        "Indigo-Lights.svg"
+      ]
+    }
+  ],
+  "routes": {
+    "main": [
+      {
+        "scene": "Lagoon",
+        "x": 0.3025,
+        "y": 0.3655555555555556,
+        "scale": 0.32,
+        "transition": "Hard",
+        "keys": [],
+        "mask": []
+      },
+      {
+        "scene": "Ember",
+        "x": 0.399375,
+        "y": 0.3277777777777778,
+        "scale": 0.32,
+        "transition": "Hard",
+        "keys": [],
+        "mask": []
+      },
+      {
+        "scene": "Indigo",
+        "x": 0.34,
+        "y": 0.35333333333333333,
+        "scale": 0.32,
+        "transition": "Hard",
+        "keys": [],
+        "mask": []
+      }
+    ]
+  },
+  "audio": {},
+  "captions": [],
+  "endless": {
+    "cycles": 1,
+    "outward": false,
+    "x": 0.053,
+    "y": 0.028,
+    "pulse": 0.12,
+    "roll": 1.4,
+    "parallax": 1,
+    "depth": [
+      0.44,
+      1.15,
+      1.25,
+      1.5,
+      1.65,
+      1.8,
+      1.9,
+      2
+    ]
+  }
+}

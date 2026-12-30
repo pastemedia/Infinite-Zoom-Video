@@ -17,6 +17,7 @@
 #include <QMouseEvent>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QSlider>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -171,9 +172,220 @@ class KeyCurve final : public QWidget {
         connect(grid.table->model(), &QAbstractItemModel::rowsRemoved, this, [this] { update(); });
     }
 };
+inline bool endlessDialog(QWidget *parent, Project &project, int frame) {
+    QDialog d(parent);
+    d.setWindowTitle("Endless camera");
+    auto layout = new QVBoxLayout(&d);
+    auto columns = new QHBoxLayout;
+    layout->addLayout(columns);
+    auto form = new QFormLayout;
+    columns->addLayout(form);
+    auto preview = new QVBoxLayout;
+    columns->addLayout(preview);
+    auto preset = new QComboBox;
+    preset->addItems(
+        {"Current settings", "Slow orbit", "Dolly through", "Side drift", "Spiral out", "Pure zoom"});
+    form->addRow("Motion", preset);
+    const auto initial = project.endless;
+    auto direction = new QComboBox;
+    direction->addItems({"Zoom in", "Zoom out"});
+    form->addRow("Travel", direction);
+    auto cycles = new QSpinBox;
+    cycles->setRange(1, 12);
+    form->addRow("Cycles per export", cycles);
+    auto x = number(0, -25, 25), y = number(0, -25, 25), pulse = number(0, 0, 2),
+         roll = number(0, -20, 20), parallax = number(0, 0, 200);
+    form->addRow("Pan X (%)", x);
+    form->addRow("Pan Y (%)", y);
+    form->addRow("Zoom pulse (stops)", pulse);
+    form->addRow("Roll (°)", roll);
+    form->addRow("Parallax (%)", parallax);
+    auto continuous = new QCheckBox("Remove holds and timing weights");
+    form->addRow(continuous);
+    auto depthRow = new QHBoxLayout;
+    auto slot = new QComboBox;
+    int overlays = 0;
+    for (const auto &s : project.steps())
+        overlays = qMax(overlays, int(project.scenes.value(s.scene).overlays.size()));
+    for (int i = 1; i <= 8; ++i)
+        slot->addItem(QString("Overlay %1").arg(i));
+    auto depth = number(initial.depth[0], -2, 2);
+    auto depths = initial.depth;
+    depthRow->addWidget(slot);
+    depthRow->addWidget(depth);
+    form->addRow("Depth", depthRow);
+    auto help = new QLabel(
+        overlays
+            ? QString("Depth follows layer order across scenes. Zero locks a layer to the base. "
+                      "Negative values reverse the offset.")
+            : QString("Add a transparent artwork overlay for parallax, or open the Endless demo."));
+    help->setWordWrap(true);
+    help->setMaximumWidth(310);
+    form->addRow(help);
+    QObject::connect(depth, &QDoubleSpinBox::valueChanged, &d,
+                     [&](double v) { depths[slot->currentIndex()] = v; });
+    QObject::connect(slot, &QComboBox::currentIndexChanged, &d,
+                     [&](int i) { depth->setValue(depths[i]); });
+    auto image = new QLabel;
+    image->setFixedSize(500, 282);
+    image->setAlignment(Qt::AlignCenter);
+    image->setStyleSheet("background:#10151b;");
+    preview->addWidget(image);
+    auto scrub = new QSlider(Qt::Horizontal);
+    scrub->setRange(0, project.count() - 1);
+    scrub->setValue(frame);
+    preview->addWidget(scrub);
+    auto status = new QLabel;
+    status->setMaximumWidth(500);
+    status->setWordWrap(true);
+    preview->addWidget(status);
+    auto play = new QPushButton("Preview loop");
+    play->setCheckable(true);
+    preview->addWidget(play);
+    auto hint = new QLabel("Apply sets Direction to Loop. The camera repeats within the project "
+                           "duration. Audio, captions and video keep their timeline timing.");
+    hint->setWordWrap(true);
+    hint->setMaximumWidth(820);
+    layout->addWidget(hint);
+    auto buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText("Apply camera");
+    layout->addWidget(buttons);
+    auto draft = [&] {
+        Project p = project;
+        p.mode = "Loop";
+        auto &e = p.endless;
+        e.outward = direction->currentIndex() == 1;
+        e.cycles = cycles->value();
+        e.x = x->value() / 100;
+        e.y = y->value() / 100;
+        e.pulse = pulse->value();
+        e.roll = roll->value();
+        e.parallax = parallax->value() / 100;
+        e.depth = depths;
+        if (continuous->isChecked())
+            for (auto &s : p.steps()) {
+                s.hold = 0;
+                s.weight = 0;
+            }
+        return p;
+    };
+    auto load = [&](int i) {
+        auto e = initial;
+        if (i) {
+            e = EndlessCamera{};
+            if (i == 1) {
+                e.x = .06;
+                e.y = .035;
+                e.pulse = .12;
+                e.roll = 2;
+                e.parallax = 1;
+            }
+            if (i == 2) {
+                e.x = .035;
+                e.y = .02;
+                e.pulse = .55;
+                e.parallax = 1.3;
+            }
+            if (i == 3) {
+                e.x = .11;
+                e.parallax = 1.25;
+            }
+            if (i == 4) {
+                e.outward = true;
+                e.x = .055;
+                e.y = -.05;
+                e.roll = 8;
+                e.pulse = .25;
+                e.parallax = 1;
+            }
+        }
+        direction->setCurrentIndex(e.outward);
+        cycles->setValue(e.cycles);
+        x->setValue(e.x * 100);
+        y->setValue(e.y * 100);
+        pulse->setValue(e.pulse);
+        roll->setValue(e.roll);
+        parallax->setValue(e.parallax * 100);
+        depths = e.depth;
+        depth->setValue(depths[slot->currentIndex()]);
+        continuous->setChecked(i != 0);
+    };
+    load(0);
+    auto draw = [&] {
+        try {
+            auto p = draft();
+            Route route(p);
+            auto size = QSize(p.w, p.h).scaled(image->size(), Qt::KeepAspectRatio);
+            auto sample = ImagePipe::frame(p, scrub->value(), size, true);
+            image->setPixmap(QPixmap::fromImage(sample));
+            auto pose = route.at(scrub->value());
+            double stops = 0;
+            for (double span : route.distances)
+                stops += span / std::log(2.);
+            status->setText(QString("Scene %1 / %2    ·    %3 s per cycle    ·    %4 stops/s average")
+                                .arg(pose.index + 1)
+                                .arg(route.steps.size())
+                                .arg(double(p.seconds) / p.endless.cycles, 0, 'f', 2)
+                                .arg(stops * p.endless.cycles / p.seconds, 0, 'f', 2));
+        } catch (const std::exception &e) {
+            play->setChecked(false);
+            status->setText(e.what());
+        }
+    };
+    QTimer debounce, clock;
+    debounce.setSingleShot(true);
+    QObject::connect(&debounce, &QTimer::timeout, &d, draw);
+    auto schedule = [&] {
+        if (!play->isChecked())
+            debounce.start(120);
+    };
+    for (auto field : {x, y, pulse, roll, parallax, depth})
+        QObject::connect(field, &QDoubleSpinBox::valueChanged, &d, schedule);
+    QObject::connect(cycles, &QSpinBox::valueChanged, &d, schedule);
+    QObject::connect(direction, &QComboBox::currentIndexChanged, &d, schedule);
+    QObject::connect(continuous, &QCheckBox::toggled, &d, schedule);
+    QObject::connect(preset, &QComboBox::currentIndexChanged, &d, [&](int i) {
+        load(i);
+        schedule();
+    });
+    QObject::connect(scrub, &QSlider::valueChanged, &d, schedule);
+    QElapsedTimer elapsed;
+    int base = frame;
+    QObject::connect(play, &QPushButton::toggled, &d, [&](bool on) {
+        play->setText(on ? "Pause preview" : "Preview loop");
+        if (on) {
+            debounce.stop();
+            elapsed.start();
+            base = scrub->value();
+            clock.start(40);
+        } else
+            clock.stop();
+    });
+    QObject::connect(scrub, &QSlider::sliderPressed, &d, [&] { play->setChecked(false); });
+    QObject::connect(&clock, &QTimer::timeout, &d, [&] {
+        scrub->setValue((base + elapsed.elapsed() * project.fps / 1000) % project.count());
+        draw();
+    });
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, &d, [&] {
+        try {
+            auto p = draft();
+            Route verify(p);
+            project = p;
+            d.accept();
+        } catch (const std::exception &e) {
+            status->setText(e.what());
+        }
+    });
+    debounce.start(0);
+    return d.exec() == QDialog::Accepted;
+}
+
 inline int keyFrame(const Project &p, const Route &r, int index, double position) {
     double lo = r.ends[index] - r.moves[index], hi = r.ends[index];
     auto frameAt = [&](double t) {
+        if (p.mode == "Loop")
+            return p.count() * (r.endless.outward ? 1 - t : t) / r.endless.cycles;
         return p.count() * (p.mode == "Reverse" ? 1 - t : p.mode == "Ping-pong" ? t / 2 : t);
     };
     for (int i = 0; i < 24; ++i) {

@@ -5,7 +5,7 @@ $msi = (Resolve-Path $Installer).Path
 $expected = ((Get-Content "$msi.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $msi).Hash -ne $expected) { throw 'MSI checksum failed' }
 $root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
-$install = Join-Path $root '2.12.0'
+$install = Join-Path $root '2.13.0'
 $exe = Join-Path $install 'omegazoom.exe'
 if (Test-Path $root) { throw 'Test requires a fresh user profile' }
 $testDir = Join-Path $env:TEMP ('Omega-' + [Guid]::NewGuid())
@@ -100,6 +100,22 @@ try {
     if (!(Test-Path motion.png) -or $saved.captions.Count -ne 4 -or $saved.moves.Count -ne 2 -or
         (Get-FileHash $source).Hash -ne $savedHash) { throw 'Motion or template verification failed' }
     Write-Host 'PASS: preset, key drag, caption preview, undo, redo and template round trip'
+    $gates = Join-Path $install 'examples\Endless.ozm'
+    Invoke-Checked $exe "package --project `"$gates`" --out endless.ozmp"
+    Invoke-Checked $exe 'unpack --project endless.ozmp --out endless.ozm'
+    $flowFile = Join-Path $testDir 'endless.ozm\project.json'
+    $flow = Get-Content $flowFile -Raw | ConvertFrom-Json
+    if ($flow.endless.parallax -ne 1 -or $flow.scenes.Count -ne 3) { throw 'Missing camera settings' }
+    $flow.width = 320
+    $flow.height = 180
+    $flow.seconds = 2
+    $flow.endless.cycles = 2
+    $flow.endless.outward = $true
+    $flow | ConvertTo-Json -Depth 40 | Set-Content $flowFile -Encoding utf8NoBOM
+    Invoke-Checked $exe 'render --project endless.ozm --preset png-sequence --out gates'
+    $gateFrames = @(Get-ChildItem "$testDir\gates" -Filter '*.png' | Sort-Object Name)
+    if ($gateFrames.Count -ne 48 -or (Get-FileHash $gateFrames[0].FullName).Hash -ne (Get-FileHash $gateFrames[24].FullName).Hash -or (Get-FileHash $gateFrames[0].FullName).Hash -eq (Get-FileHash $gateFrames[8].FullName).Hash) { throw 'Repeated camera cycle mismatch' }
+    Write-Host 'PASS: endless zoom out, parallax, two matching cycles and portable package'
     $demo = Join-Path $install 'examples\Five.ozm'
     Invoke-Checked $exe "validate --project `"$demo`""
     Invoke-Checked $exe "`"$demo`" --smoke-test `"$PWD\editor.png`""
@@ -186,20 +202,20 @@ if ((Test-Path $exe) -or (Test-Path $shortcut) -or !(Test-Path "$testDir\reopene
 }
 Write-Host 'PASS: install, file hashes, shortcut, GUI, package, export, repair, uninstall and user data'
 
-foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0','2.4.0','2.5.0','2.6.0','2.7.0','2.8.0','2.8.1','2.9.0','2.10.0','2.11.0') {
+foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0','2.4.0','2.5.0','2.6.0','2.7.0','2.8.0','2.8.1','2.9.0','2.10.0','2.11.0','2.12.0') {
     $previous = Join-Path (Split-Path $msi) "OmegaZoom-$old-Windows-x64.msi"
     if (Test-Path $previous) {
         $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
         if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
         Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
-        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0','2.4.0','2.5.0','2.6.0','2.7.0','2.8.0','2.8.1','2.9.0','2.10.0','2.11.0') { Join-Path $root $old } else { $root }
+        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0','1.6.0','1.7.0','1.8.0','1.8.1','1.9.0','2.0.0','2.1.0','2.2.0','2.3.0','2.4.0','2.5.0','2.6.0','2.7.0','2.8.0','2.8.1','2.9.0','2.10.0','2.11.0','2.12.0') { Join-Path $root $old } else { $root }
         $oldExe = Join-Path $oldRoot 'omegazoom.exe'
         if ($old -ne '2.8.0') { Invoke-Checked $oldExe "validate --project `"$oldRoot\examples\Five.ozm`"" }
         Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade-$old.log`""
         try {
             if (Test-Path $oldExe) { throw "Old version still present" }
             $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
-            if ($ver -ne '2.12.0') { throw "Unexpected upgraded version $ver" }
+            if ($ver -ne '2.13.0') { throw "Unexpected upgraded version $ver" }
             foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
                 $hash, $file = $line -split '  ',2
                 if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
@@ -209,6 +225,6 @@ foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0'
             Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
         }
         if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
-        Write-Host "PASS: $old to 2.12.0 upgrade and project preservation"
+        Write-Host "PASS: $old to 2.13.0 upgrade and project preservation"
     }
 }

@@ -504,6 +504,31 @@ int main(int argc, char **argv) {
         audioTests(d.filePath("preview.wav"));
         auto p = Project::read("examples/Journey.ozm");
         check(p.count() == 900, "frame count");
+        auto endless = Project::read("examples/Endless.ozm");
+        auto cycleProject = endless;
+        cycleProject.endless.cycles = 2;
+        Route inward(cycleProject);
+        cycleProject.endless.outward = true;
+        Route outward(cycleProject);
+        for (int n = 0; n < cycleProject.count() / 2; ++n) {
+            auto a = inward.at(n);
+            auto b = outward.at(cycleProject.count() / 2 - n);
+            auto c = inward.at(n + cycleProject.count() / 2);
+            check(a.index == b.index && qAbs(a.u - b.u) < 1e-9 && a.index == c.index && a.u == c.u,
+                  "Repeating or reverse camera");
+        }
+        check(qAbs(inward.phase(-1) - inward.phase(cycleProject.count() - 1)) < 1e-12,
+              "Negative shutter sample");
+        auto spec = makeTemplate(cycleProject);
+        check(applyTemplate(endless, spec).endless == cycleProject.endless, "Endless camera template");
+        auto badFlow = cycleProject.json();
+        badFlow["schemaVersion"] = 17;
+        fails([&] { Project::parse(badFlow, QDir::current()); });
+        cycleProject.endless.cycles = 13;
+        fails([&] { cycleProject.validate(); });
+        cycleProject.endless.cycles = 1;
+        cycleProject.endless.depth[0] = 3;
+        fails([&] { cycleProject.validate(); });
         auto old = d.filePath("old.ozm");
         QDir().mkpath(old);
         auto json = p.json();
@@ -597,6 +622,27 @@ int main(int argc, char **argv) {
         };
         double wrap = delta(frame(299), frame(0)), natural = delta(frame(0), frame(1));
         check(wrap <= natural * 2 + .5, "loop seam");
+        auto view = [&](const Project &project, int n) {
+            return renderer.frame(project, Route(project), n, {320, 180});
+        };
+        for (int n : {0, 96, 192}) {
+            auto first = view(endless, n);
+            auto last = view(endless, n - 1);
+            double baseline =
+                (delta(first, view(endless, n + 1)) + delta(last, view(endless, n - 2))) / 2;
+            check(delta(first, last) <= baseline * 1.5 + .5, "Endless gate seam");
+        }
+        auto repeat = endless;
+        repeat.endless.cycles = 2;
+        repeat.endless.outward = true;
+        check(view(repeat, 120) == view(repeat, 264) &&
+                  delta(view(repeat, 120), view(endless, 48)) < .1,
+              "Outward repeat");
+        auto flat = endless;
+        flat.endless.parallax = 0;
+        check(view(flat, 48) != view(endless, 48), "Overlay depth");
+        repeat.shutter = 180;
+        check(view(repeat, 0) == view(repeat, 144), "Loop shutter wrap");
         QImage img(100, 80, QImage::Format_RGB32);
         img.fill(Qt::red);
         auto file = d.filePath("input.png");

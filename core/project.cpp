@@ -397,6 +397,20 @@ Obj Project::json(QString root) const {
                {"mode", mode},
                {"scenes", a},
                {"routes", rs}};
+    if (endless != EndlessCamera{}) {
+        result["schemaVersion"] = 18;
+        Arr depths;
+        for (double d : endless.depth)
+            depths.append(d);
+        result["endless"] = Obj{{"cycles", endless.cycles},
+                                {"outward", endless.outward},
+                                {"x", endless.x},
+                                {"y", endless.y},
+                                {"pulse", endless.pulse},
+                                {"roll", endless.roll},
+                                {"parallax", endless.parallax},
+                                {"depth", depths}};
+    }
     if (shutter)
         result["shutter"] = shutter;
     Arr layers;
@@ -466,6 +480,12 @@ void Project::validate() const {
                   QRegularExpression("^[a-f0-9]{64}$").match(video.hash).hasMatch(),
               "Invalid video layer or timing (maximum 30 seconds)");
     }
+    check(endless.cycles >= 1 && endless.cycles <= 12 && qAbs(endless.x) <= .25 &&
+              qAbs(endless.y) <= .25 && endless.pulse >= 0 && endless.pulse <= 2 &&
+              qAbs(endless.roll) <= 20 && endless.parallax >= 0 && endless.parallax <= 2,
+          "Invalid endless camera settings");
+    for (double d : endless.depth)
+        check(qAbs(d) <= 2, "Invalid overlay depth");
     check(QStringList{"Forward", "Reverse", "Ping-pong", "Loop"}.contains(mode) &&
               routes.contains(active) && routes.size() <= 128 && scenes.size() <= 4096,
           "Invalid route settings");
@@ -541,7 +561,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 17, "Unsupported project format");
+    check(schema >= 1 && schema <= 18, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -550,6 +570,22 @@ Project Project::parse(const Obj &o, QDir d) {
     p.id = o["id"].toString();
     p.active = o["active"].toString();
     p.mode = o["mode"].toString();
+    if (o.contains("endless")) {
+        auto a = o["endless"].toObject();
+        auto depths = a["depth"].toArray();
+        check(schema >= 18 && a["outward"].isBool() && depths.size() == 8,
+              "Invalid endless camera format");
+        auto &e = p.endless;
+        e.cycles = a["cycles"].toInt(-1);
+        e.outward = a["outward"].toBool();
+        e.x = a["x"].toDouble(10);
+        e.y = a["y"].toDouble(10);
+        e.pulse = a["pulse"].toDouble(-1);
+        e.roll = a["roll"].toDouble(30);
+        e.parallax = a["parallax"].toDouble(-1);
+        for (int i = 0; i < 8; ++i)
+            e.depth[i] = depths[i].toDouble(3);
+    }
     p.w = o["width"].toInt();
     p.h = o["height"].toInt();
     p.seconds = o["seconds"].toInt();
@@ -728,8 +764,12 @@ Obj makeTemplate(const Project &p) {
         move.remove("seamStops");
         moves.append(move);
     }
-    return {{"omegaTemplate", 1},   {"width", p.w},   {"height", p.h},  {"fps", p.fps},
-            {"seconds", p.seconds}, {"mode", p.mode}, {"moves", moves}, {"captions", json["captions"]}};
+    Obj spec{
+        {"omegaTemplate", 1},   {"width", p.w},   {"height", p.h},  {"fps", p.fps},
+        {"seconds", p.seconds}, {"mode", p.mode}, {"moves", moves}, {"captions", json["captions"]}};
+    if (json.contains("endless"))
+        spec["endless"] = json["endless"];
+    return spec;
 }
 Project applyTemplate(const Project &source, const Obj &spec) {
     check(spec["omegaTemplate"].toInt() == 1 && spec["moves"].isArray() && spec["captions"].isArray(),
@@ -742,6 +782,11 @@ Project applyTemplate(const Project &source, const Obj &spec) {
     json["schemaVersion"] = qMax(4, json.value("schemaVersion").toInt());
     for (auto field : {"width", "height", "fps", "seconds", "mode", "captions"})
         json[field] = spec[field];
+    if (spec.contains("endless")) {
+        json["endless"] = spec["endless"];
+        json["schemaVersion"] = 18;
+    } else
+        json.remove("endless");
     Arr entries;
     for (int i = 0; i < steps.size(); i++) {
         auto move = moves.at(i).toObject();

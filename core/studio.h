@@ -418,7 +418,17 @@ struct Step {
     std::array<double, 3> seam{}; // Per-channel exposure stops, local to this portal.
     QList<CameraKey> keys;
 };
+struct EndlessCamera {
+    int cycles = 1;
+    bool outward = false;
+    double x = 0, y = 0, pulse = 0, roll = 0, parallax = 0;
+    // Far to near. Signed values also allow a distant plane to lag the base.
+    std::array<double, 8> depth{.45, 1, 1.25, 1.5, 1.65, 1.8, 1.9, 2};
+    bool operator==(const EndlessCamera &) const = default;
+    QTransform motion(QSize size, double phase, double plane = 0) const;
+};
 struct Project {
+    EndlessCamera endless;
     QString id = uuid(), active = "main", mode = "Forward";
     int w = 1920, h = 1080, fps = 30, seconds = 30;
     QMap<QString, Scene> scenes;
@@ -450,6 +460,8 @@ struct Route {
     QList<double> ends, moves, distances, tangents;
     QString mode;
     int frames;
+    EndlessCamera endless;
+    double phase(double frame) const;
     explicit Route(const Project &);
     Pose at(double frame) const;
 };

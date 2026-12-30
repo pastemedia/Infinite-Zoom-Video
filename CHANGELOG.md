@@ -1,3 +1,9 @@
+# 2.13.0 • Endless camera
+
+- Preview and apply looping pan, zoom pulse, roll and layered parallax with Ctrl+Shift+K.
+- Travel inward or outward for up to twelve cycles per export. Preserve camera settings in projects, templates and portable packages.
+- Explore the three nested gateways in the new Endless SVG demo.
+
 # 2.12.0 • Animated Bézier controls and mask opacity
 
 - Unlink incoming and outgoing controls and animate their shape at polygon keys.
