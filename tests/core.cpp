@@ -1,3 +1,4 @@
+#include "app/framecache.h"
 #include "app/narration.h"
 #include "core/alignment.h"
 #include "core/studio.h"
@@ -210,11 +211,37 @@ static void perspectiveTests(const QTemporaryDir &d) {
     s.seam[1] = .76;
     fails([&] { p.validate(); });
 }
+static void cacheTests(const QTemporaryDir &d) {
+    FrameCache cache(1);
+    QImage image(320, 256, QImage::Format_RGB32);
+    image.fill(Qt::red);
+    auto p = Project::read("examples/Canal.ozm");
+    auto path = d.filePath("overlay.svg");
+    writeFile(path, "first");
+    p.scenes[p.steps().last().scene].overlays.append(path);
+    auto put = [&](int n) {
+        auto item = FrameCache::dependencies(p, n);
+        item.image = image;
+        cache.insert(n, item);
+    };
+    put(0);
+    put(1);
+    put(2);
+    check(cache.lookup(0, image.size()) == image, "cached preview");
+    put(3);
+    check(cache.lookup(1, image.size()).isNull() && cache.kib() <= 1024, "preview LRU limit");
+    check(cache.lookup(0, {160, 128}).isNull(), "preview resolution");
+    writeFile(path, "changed revision");
+    check(cache.lookup(0, image.size()).isNull(), "overlay invalidation");
+    cache.clear();
+    check(!cache.count(), "clear preview");
+}
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
     try {
         QTemporaryDir d;
         check(d.isValid(), "temp");
+        cacheTests(d);
         perspectiveTests(d);
         alignmentTests();
         audioTests(d.filePath("preview.wav"));

@@ -1,3 +1,10 @@
+# 1.6.0 • Playback and preview
+
+- Added an optional OpenGL canvas for preview scaling and guides with CPU fallback.
+- Added a 96 MiB timeline frame cache, up to two frames of read-ahead and reuse of recently parsed SVGs.
+- Tied automatic proxy resolution to project fps. Playback reports cache hits and skipped frames.
+- Added playback, source invalidation and installation checks including upgrades from 1.5.0.
+
 # 1.5.0 • Guided perspective alignment
 
 - Detect shared corners on the device, review matching points and fit a perspective placement in a single undoable edit.

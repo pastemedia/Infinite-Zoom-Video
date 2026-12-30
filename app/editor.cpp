@@ -1,6 +1,7 @@
 #include "controls.h"
 #include "core/studio.h"
 #include "exportprofile.h"
+#include "framecache.h"
 #include "imagepipe.h"
 #include "narration.h"
 #include "perspective.h"
@@ -26,6 +27,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QOpenGLContext>
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -38,8 +40,21 @@
 #include <QStatusBar>
 #include <QTableWidget>
 #include <QThreadPool>
+#include <QtOpenGLWidgets/QOpenGLWidget>
 namespace oz {
 const QString filters = "Artwork (*.png *.jpg *.jpeg *.webp *.svg)";
+class GLPreview final : public QOpenGLWidget {
+  public:
+    explicit GLPreview(QWidget *owner) : QOpenGLWidget(owner) {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setFocusPolicy(Qt::NoFocus);
+    }
+    std::function<void(QPainter &)> draw;
+    void paintGL() override {
+        QPainter painter(this);
+        draw(painter);
+    }
+};
 class Canvas : public QWidget {
   public:
     QImage image;
@@ -120,8 +135,53 @@ class Canvas : public QWidget {
         return QRectF(a.x() + portal.x * a.width(), a.y() + portal.y * a.height(), portal.r * a.width(),
                       portal.r * a.height());
     }
+    GLPreview *surface = nullptr;
+    bool accelerate(bool enable) {
+        if (!enable) {
+            delete surface;
+            surface = nullptr;
+            update();
+            return true;
+        }
+        if (surface)
+            return true;
+        if (QGuiApplication::platformName() == "offscreen" ||
+            QGuiApplication::platformName() == "minimal")
+            return false;
+        QOpenGLContext probe;
+        if (!probe.create() || !probe.isValid())
+            return false;
+        surface = new GLPreview(this);
+        surface->draw = [this](QPainter &p) { draw(p); };
+        surface->setGeometry(rect());
+        surface->show();
+        surface->makeCurrent();
+        bool ok = surface->isValid() && QOpenGLContext::currentContext() == surface->context();
+        surface->doneCurrent();
+        if (!ok)
+            accelerate(false);
+        return ok;
+    }
+    void redraw() {
+        if (surface && !surface->isValid())
+            accelerate(false);
+        if (surface)
+            surface->update();
+        else
+            update();
+    }
+    void resizeEvent(QResizeEvent *e) override {
+        QWidget::resizeEvent(e);
+        if (surface)
+            surface->setGeometry(rect());
+    }
     void paintEvent(QPaintEvent *) override {
+        if (surface)
+            return;
         QPainter p(this);
+        draw(p);
+    }
+    void draw(QPainter &p) {
         p.fillRect(rect(), QColor("#0d1015"));
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
         auto a = area();
@@ -201,7 +261,7 @@ class Canvas : public QWidget {
             return;
         if (vertex >= 0 && vertex < portal.mask.size()) {
             portal.mask[vertex] = normalized(e->position());
-            update();
+            redraw();
             return;
         }
         if (!portal.quad.isEmpty())
@@ -216,7 +276,7 @@ class Canvas : public QWidget {
             portal.x = qBound(0., original.x + d.x() / a.width(), 1 - portal.r);
             portal.y = qBound(0., original.y + d.y() / a.height(), 1 - portal.r);
         }
-        update();
+        redraw();
     }
     void mouseReleaseEvent(QMouseEvent *e) override {
         vertex = -1;
@@ -400,7 +460,13 @@ class Editor : public QMainWindow {
     // Only one preview is outstanding. Destroy the pool before the renderer.
     QThreadPool previewPool;
     bool rendering = false;
-    quint64 version = 0, requested = 0;
+    quint64 version = 0, epoch = 0, cacheReads = 0;
+    int hits = 0;
+    FrameCache frames;
+    void invalidateFrames() {
+        ++epoch;
+        frames.clear();
+    }
     QProcess worker;
     QTemporaryDir snapshot;
     QByteArray progress;
@@ -424,7 +490,7 @@ class Editor : public QMainWindow {
         needsFrame = true;
         version++;
         canvas->editing = edit && row() >= 0 && (row() + 1 < steps().size() || project.mode == "Loop");
-        canvas->update();
+        canvas->redraw();
     }
     void change(std::function<void()> f, bool rebuild = false, int select = -1) {
         Project old = project;
@@ -599,6 +665,7 @@ class Editor : public QMainWindow {
         QTimer::singleShot(0, this, [this] { thumbs(); });
     }
     void sync() {
+        invalidateFrames();
         syncing = true;
         title->setText(path.isEmpty() ? "Untitled journey" : QFileInfo(path).baseName());
         setWindowTitle(title->text() + (dirty ? " *" : "") + "  |  Omega Infinite Zoom Studio");
@@ -697,14 +764,68 @@ class Editor : public QMainWindow {
         syncing = false;
         request();
     }
+    QSize previewSize() const {
+        QSize size(project.w, project.h);
+        int mode = quality->currentIndex();
+        if (mode != 3) {
+            int side = mode == 0 ? adaptiveSide : mode == 1 ? 960 : 1280;
+            if (qMax(size.width(), size.height()) > side)
+                size.scale(side, side, Qt::KeepAspectRatio);
+        }
+        return size;
+    }
+    void present(const QImage &image, int frame, bool cached) {
+        if (elapsed.isValid()) {
+            if (lastShown >= 0 && frame > lastShown)
+                dropped += frame - lastShown - 1;
+            ++shown;
+            lastShown = frame;
+            qualityInfo->setText(QString("%1 fps · %2 skipped · %3 cached")
+                                     .arg(1000. * shown / qMax<qint64>(1, elapsed.elapsed()), 0, 'f', 1)
+                                     .arg(dropped)
+                                     .arg(hits));
+        } else
+            qualityInfo->clear();
+        canvas->image = image;
+        canvas->redraw();
+        if (cached)
+            ++cacheReads;
+    }
     void preview() {
-        if (rendering || !needsFrame || row() < 0)
+        if (row() < 0 || (!needsFrame && (!elapsed.isValid() || rendering)))
             return;
-        needsFrame = false;
-        requested = version;
-        Project p = project;
+        QSize size = previewSize();
         int frame = timeline->value();
-        canvas->editing = edit && (row() + 1 < steps().size() || p.mode == "Loop");
+        if (!edit && needsFrame) {
+            auto image = frames.lookup(frame, size);
+            if (!image.isNull()) {
+                needsFrame = false;
+                ++hits;
+                present(image, frame, true);
+            }
+        }
+        if (rendering)
+            return;
+        bool ahead = !needsFrame;
+        if (ahead) {
+            if (!elapsed.isValid() || edit)
+                return;
+            int offset = 1;
+            for (; offset <= 2; offset++) {
+                frame = timeline->value() + offset;
+                if (frame >= project.count()) {
+                    if (project.mode != "Loop" && project.mode != "Ping-pong")
+                        return;
+                    frame %= project.count();
+                }
+                if (!frames.contains(frame, size))
+                    break;
+            }
+            if (offset > 2)
+                return;
+        }
+        needsFrame = false;
+        Project p = project;
         if (edit) {
             auto &v = p.steps();
             if (p.mode == "Loop")
@@ -717,56 +838,61 @@ class Editor : public QMainWindow {
                 step.hold = 0;
             frame = 0;
         }
-        QSize size(p.w, p.h);
-        if (quality->currentIndex() != 3) {
-            int side = quality->currentIndex() == 0   ? adaptiveSide
-                       : quality->currentIndex() == 1 ? 960
-                                                      : 1280;
-            size.scale(side, side, Qt::KeepAspectRatio);
-        }
         rendering = true;
-        previewPool.start([this, p, size, frame] {
-            QImage image;
-            QElapsedTimer cost;
-            cost.start();
-            QString error;
-            try {
-                image = ImagePipe::frame(p, frame, size);
-            } catch (const std::exception &e) {
-                error = QString::fromUtf8(e.what());
-            }
-            QMetaObject::invokeMethod(
-                this,
-                [this, image, error, frame, ms = cost.elapsed()] {
-                    rendering = false;
-                    if (elapsed.isValid()) {
-                        if (quality->currentIndex() == 0) {
-                            if (ms > 62)
+        previewPool.start(
+            [this, p, size, frame, ahead, editing = edit, ticket = version, revision = epoch] {
+                FrameCache::Entry item;
+                QElapsedTimer cost;
+                cost.start();
+                QString error;
+                try {
+                    if (!editing)
+                        item = FrameCache::dependencies(p, frame);
+                    item.image = ImagePipe::frame(p, frame, size);
+                    if (!item.current())
+                        item.image = {};
+                } catch (const std::exception &e) {
+                    error = QString::fromUtf8(e.what());
+                }
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, item, error, frame, size, ahead, editing, ticket, revision,
+                     ms = cost.elapsed()] {
+                        rendering = false;
+                        if (revision != epoch || size != previewSize())
+                            return;
+                        if (!editing && !item.image.isNull())
+                            frames.insert(frame, item);
+                        // Never present a speculative frame ahead of the audio clock.
+                        if (ahead) {
+                            if (needsFrame)
+                                preview();
+                            return;
+                        }
+                        if (ticket != version && (!elapsed.isValid() || editing || !needsFrame))
+                            return;
+                        if (!error.isEmpty()) {
+                            stop();
+                            note(error);
+                            return;
+                        }
+                        if (item.image.isNull()) {
+                            request();
+                            return;
+                        }
+                        if (elapsed.isValid() && quality->currentIndex() == 0) {
+                            const auto budget = 1000 / project.fps;
+                            if (ms > budget * 1.25)
                                 adaptiveSide = qMax(480, adaptiveSide - 160);
-                            else if (ms < 22)
+                            else if (ms < budget * .55)
                                 adaptiveSide = qMin(1280, adaptiveSide + 80);
                         }
-                        if (lastShown >= 0 && frame > lastShown)
-                            dropped += frame - lastShown - 1;
-                        ++shown;
-                        lastShown = frame;
-                        qualityInfo->setText(
-                            QString("%1 fps · %2 skipped")
-                                .arg(1000. * shown / qMax<qint64>(1, elapsed.elapsed()), 0, 'f', 1)
-                                .arg(dropped));
-                    } else
-                        qualityInfo->clear();
-                    if (requested != version && !elapsed.isValid())
-                        return;
-                    if (!error.isEmpty()) {
-                        stop();
-                        note(error);
-                    }
-                    canvas->image = image;
-                    canvas->update();
-                },
-                Qt::QueuedConnection);
-        });
+                        present(item.image, frame, false);
+                        if (elapsed.isValid() || needsFrame)
+                            preview();
+                    },
+                    Qt::QueuedConnection);
+            });
     }
     bool discard() {
         return !dirty || QMessageBox::question(this, "Unsaved edits", "Discard unsaved edits?") ==
@@ -1225,6 +1351,64 @@ class Editor : public QMainWindow {
         history(false);
         return project.json() == after;
     }
+    bool previewSmoke(bool gpu, const QString &shot) {
+        if (steps().size() < 2 || (!shot.isEmpty() && QFileInfo::exists(shot)))
+            return false;
+        auto before = project.json();
+        auto waitFor = [&](std::function<bool()> condition) {
+            QElapsedTimer timeout;
+            timeout.start();
+            while (!condition() && timeout.elapsed() < 5000) {
+                QEventLoop loop;
+                QTimer::singleShot(15, &loop, &QEventLoop::quit);
+                loop.exec(QEventLoop::ExcludeUserInputEvents);
+            }
+            return condition();
+        };
+        if (gpu && !canvas->accelerate(true))
+            return false;
+        if (QGuiApplication::platformName() == "offscreen" && canvas->accelerate(true))
+            return false;
+        quality->setCurrentIndex(3);
+        seek(1);
+        if (!waitFor([&] { return !needsFrame && !rendering && frames.count() > 0; }))
+            return false;
+        auto first = canvas->image;
+        if (first.size() != QSize(project.w, project.h))
+            return false;
+        seek(3);
+        if (!waitFor([&] { return !needsFrame && !rendering && frames.count() == 2; }))
+            return false;
+        auto reads = cacheReads;
+        seek(1);
+        preview();
+        if (cacheReads != reads + 1 || canvas->image != first)
+            return false;
+        if (gpu) {
+            if (!canvas->surface)
+                return false;
+            auto pixels = canvas->surface->grabFramebuffer();
+            if (pixels.isNull() ||
+                pixels.pixelColor(pixels.width() / 2, pixels.height() / 2) == pixels.pixelColor(0, 0))
+                return false;
+        }
+        quality->setCurrentIndex(1);
+        if (frames.count() != 0)
+            return false;
+        play->click();
+        bool ok = waitFor([&] { return shown >= 10 && timeline->value() > 9; });
+        if (ok && !shot.isEmpty())
+            ok = grab().save(shot);
+        stop();
+        if (!ok || !waitFor([&] { return !rendering && !needsFrame; }))
+            return false;
+        qInfo() << "Preview frames" << shown << "skipped" << dropped << "cache KiB" << frames.kib()
+                << "hits" << cacheReads;
+
+        if (gpu)
+            canvas->accelerate(false);
+        return project.json() == before && frames.kib() <= 96 * 1024;
+    }
     bool smoke() {
         if (canvas->image.isNull() || steps().size() < 3 || fields["Scale"]->visibleRegion().isEmpty())
             return false;
@@ -1380,11 +1564,25 @@ class Editor : public QMainWindow {
             addFiles(files);
         });
         auto view = menuBar()->addMenu("&View");
+        auto accelerated = view->addAction("OpenGL preview");
+        accelerated->setCheckable(true);
+        connect(accelerated, &QAction::triggered, this, [this, accelerated](bool on) {
+            bool ok = canvas->accelerate(on);
+            accelerated->setChecked(on && ok);
+            note(!ok  ? "OpenGL unavailable. Using CPU preview."
+                 : on ? "OpenGL preview enabled. Export stays on the CPU."
+                      : "CPU preview enabled.");
+        });
+        view->addAction("Clear preview frames", this, [&] {
+            invalidateFrames();
+            request();
+            note("Preview frames cleared.");
+        });
         auto safe = view->addAction(
             "Safe area", this,
             [&] {
                 canvas->safe = !canvas->safe;
-                canvas->update();
+                canvas->redraw();
             },
             QKeySequence("Ctrl+L"));
         safe->setCheckable(true);
@@ -1546,7 +1744,9 @@ class Editor : public QMainWindow {
                     return;
                 edit = false;
                 base = timeline->value() == timeline->maximum() ? 0 : timeline->value();
-                shown = dropped = 0;
+                hits = shown = dropped = 0;
+                ++epoch;
+                timeline->setValue(base);
                 lastShown = -1;
                 startAudio();
                 elapsed.start();
@@ -1575,7 +1775,10 @@ class Editor : public QMainWindow {
         bar->insertWidget(1, qualityInfo);
         quality->addItems({"Auto", "540p proxy", "720p proxy", "Full"});
         transport->addWidget(quality);
-        connect(quality, &QComboBox::currentIndexChanged, this, [&] { request(); });
+        connect(quality, &QComboBox::currentIndexChanged, this, [&] {
+            invalidateFrames();
+            request();
+        });
         auto scroll = new QScrollArea;
         scroll->setMinimumWidth(270);
         left->setMinimumWidth(205);
@@ -1817,7 +2020,8 @@ class Editor : public QMainWindow {
                                .arg(n % fps, 2, 10, QChar('0')));
             preview();
         });
-        tick.start(16);
+        tick.setTimerType(Qt::PreciseTimer);
+        tick.start(12);
         connect(&autosave, &QTimer::timeout, this, [&] { backup(); });
         autosave.start(60000);
         connect(&worker, &QProcess::readyReadStandardOutput, this, [&] {
@@ -1892,6 +2096,13 @@ int main(int argc, char **argv) {
         QTimer::singleShot(500, &editor, [&] {
             app.exit(editor.alignmentSmoke(app.arguments().value(3),
                                            app.arguments().value(2) == "--perspective-test")
+                         ? 0
+                         : 1);
+        });
+    }
+    if (app.arguments().value(2) == "--preview-test" || app.arguments().value(2) == "--gl-test") {
+        QTimer::singleShot(500, &editor, [&] {
+            app.exit(editor.previewSmoke(app.arguments().at(2) == "--gl-test", app.arguments().value(3))
                          ? 0
                          : 1);
         });

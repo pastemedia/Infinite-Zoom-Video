@@ -3,6 +3,7 @@
 #include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
+#include <QSvgRenderer>
 #include <QtCore>
 #include <array>
 #include <cmath>
@@ -107,7 +108,7 @@ class Renderer {
     QStringList recency;
     qint64 scratchBytes = 0;
     QCache<QString, QImage> cache{128 * 1024};
-    QMap<QString, QByteArray> vectors;
+    QCache<QString, QSvgRenderer> vectors{16};
     void drawAsset(QPainter &, QString, bool);
 
   public:

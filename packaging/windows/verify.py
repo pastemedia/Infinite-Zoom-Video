@@ -11,7 +11,7 @@ installer, = root.glob('*.msi')
 expected = {p.relative_to(payload): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in payload.rglob('*') if p.is_file()}
 windows = set('''advapi32 authz bcrypt comdlg32 d3d11 d3d12 d3d9 dwmapi dwrite dxgi
-                 gdi32 imm32 kernel32 mpr mscms netapi32 ntdll ole32 oleaut32 rpcrt4
+                 gdi32 opengl32 imm32 kernel32 mpr mscms netapi32 ntdll ole32 oleaut32 rpcrt4
                  setupapi shcore shell32 shlwapi user32 userenv usp10 uxtheme version
                  winmm ws2_32 wtsapi32 xmllite'''.split())
 dlls = {p.name.lower() for p in payload.glob('*.dll')}

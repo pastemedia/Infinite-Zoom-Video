@@ -5,7 +5,7 @@ $msi = (Resolve-Path $Installer).Path
 $expected = ((Get-Content "$msi.sha256" -Raw) -split '\s+')[0]
 if ((Get-FileHash $msi).Hash -ne $expected) { throw 'MSI checksum failed' }
 $root = Join-Path $env:LOCALAPPDATA 'Programs\OmegaInfiniteZoom'
-$install = Join-Path $root '1.5.0'
+$install = Join-Path $root '1.6.0'
 $exe = Join-Path $install 'omegazoom.exe'
 if (Test-Path $root) { throw 'Test requires a fresh user profile' }
 $testDir = Join-Path $env:TEMP ('Omega-' + [Guid]::NewGuid())
@@ -53,6 +53,11 @@ try {
         throw 'Feature matching or project integrity failed'
     }
     Write-Host 'PASS: Canal feature matching, perspective fit and edge map'
+    Invoke-Checked $exe "`"$pair`" --preview-test `"$PWD\preview.png`""
+    if (!(Test-Path preview.png) -or (Get-FileHash $pairFile).Hash -ne $original) {
+        throw 'Playback or source preservation failed'
+    }
+    Write-Host 'PASS: Full resolution frame reuse, quality change and playback'
     $window = Join-Path $install 'examples\Window.ozm'
     $source = Join-Path $window 'project.json'
     $savedHash = (Get-FileHash $source).Hash
@@ -111,20 +116,20 @@ if ((Test-Path $exe) -or (Test-Path $shortcut) -or !(Test-Path "$testDir\reopene
 }
 Write-Host 'PASS: install, file hashes, shortcut, GUI, package, export, repair, uninstall and user data'
 
-foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0') {
+foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0') {
     $previous = Join-Path (Split-Path $msi) "OmegaZoom-$old-Windows-x64.msi"
     if (Test-Path $previous) {
         $oldHash = ((Get-Content "$previous.sha256" -Raw) -split '\s+')[0]
         if ((Get-FileHash $previous).Hash -ne $oldHash) { throw 'Previous MSI checksum failed' }
         Invoke-Checked msiexec.exe "/i `"$previous`" /qn /norestart"
-        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0') { Join-Path $root $old } else { $root }
+        $oldRoot = if ($old -in '1.0.1','1.1.0','1.2.0','1.3.0','1.4.0','1.5.0') { Join-Path $root $old } else { $root }
         $oldExe = Join-Path $oldRoot 'omegazoom.exe'
         Invoke-Checked $oldExe "validate --project `"$oldRoot\examples\Five.ozm`""
         Invoke-Checked msiexec.exe "/i `"$msi`" /qn /norestart /L*v `"$PWD\upgrade-$old.log`""
         try {
             if (Test-Path $oldExe) { throw "Old version still present" }
             $ver = Get-ItemPropertyValue 'HKCU:\Software\Omega\InfiniteZoom' InstalledVersion
-            if ($ver -ne '1.5.0') { throw "Unexpected upgraded version $ver" }
+            if ($ver -ne '1.6.0') { throw "Unexpected upgraded version $ver" }
             foreach ($line in (Get-Content (Join-Path $install 'SHA256SUMS.txt'))) {
                 $hash, $file = $line -split '  ',2
                 if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne $hash) { throw "Upgrade failed on $file" }
@@ -134,6 +139,6 @@ foreach ($old in '0.2.0','1.0.0','1.0.1','1.1.0','1.2.0','1.3.0','1.4.0') {
             Invoke-Checked msiexec.exe "/x `"$msi`" /qn /norestart"
         }
         if ((Test-Path $exe) -or !(Test-Path $manifest)) { throw 'Upgrade cleanup failed' }
-        Write-Host "PASS: $old to 1.5.0 upgrade and project preservation"
+        Write-Host "PASS: $old to 1.6.0 upgrade and project preservation"
     }
 }

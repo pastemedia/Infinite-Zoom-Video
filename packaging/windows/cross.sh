@@ -11,7 +11,7 @@ rule cc
   command = \$cxx -std=c++20 -O2 -DNDEBUG -DUNICODE -D_UNICODE -DNOMINMAX -I. -isystem $q -isystem $q/QtCore -isystem $q/QtGui -isystem $q/QtWidgets -isystem $q/QtSvg -isystem $win/include -MMD -MF \$out.d -c \$in -o \$out
   depfile = \$out.d
 rule link
-  command = \$cxx -s \$flags -o \$out \$in -L$win/lib -lQt6Widgets -lQt6Svg -lQt6Gui -lQt6Core -larchive -lwebp
+  command = \$cxx -s \$flags -o \$out \$in -L$win/lib -lQt6OpenGLWidgets -lQt6OpenGL -lQt6Widgets -lQt6Svg -lQt6Gui -lQt6Core -larchive -lwebp
 build build/win/alignment.o: cc core/alignment.cpp
 build build/win/project.o: cc core/project.cpp
 build build/win/camera.o: cc core/camera.cpp

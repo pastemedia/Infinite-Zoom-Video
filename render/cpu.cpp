@@ -166,14 +166,14 @@ void Renderer::drawAsset(QPainter &p, QString file, bool fit) {
         return dst;
     };
     if (file.endsWith(".svg", Qt::CaseInsensitive)) {
-        if (!vectors.contains(key)) {
-            if (vectors.size() >= 16)
-                vectors.clear();
-            vectors[key] = svg(file);
+        auto v = vectors.object(key);
+        if (!v) {
+            auto parsed = std::make_unique<QSvgRenderer>(svg(file));
+            check(!parsed->defaultSize().isEmpty(), "Empty SVG canvas");
+            v = parsed.get();
+            vectors.insert(key, parsed.release());
         }
-        QSvgRenderer v(vectors[key]);
-        check(!v.defaultSize().isEmpty(), "Empty SVG canvas");
-        v.render(&p, destination(v.defaultSize()));
+        v->render(&p, destination(v->defaultSize()));
         return;
     }
     if (auto cached = cache.object(key)) {

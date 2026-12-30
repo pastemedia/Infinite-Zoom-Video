@@ -39,3 +39,11 @@ Optional seamStops stores three RGB log2 gains within ±0.75. Matching samples t
 An isolated parent is rectified through the seed placement at 192 and 384 square analysis pixels. Each of 100 grid cells contributes at most one corner using the gradient structure tensor. Normalized patch correlation searches ±22 and ±6 pixels respectively, discarding ambiguous peaks. Deterministic four-point RANSAC estimates a homography, then a least-squares fit uses the consensus. Each pass requires at least 12 inliers, at least half the candidates, all four quadrants and mean residual at most 1.25 analysis pixels. The existing portal validator checks the result. Only accepted corners and color settings enter schema 3.
 
 Edge diagnostics share the color estimator's border sampling. They measure mean absolute sRGB channel differences across all sampled locations before and after applying the draft linear gains. Diagnostic overlays stay out of the render pipeline.
+
+## Playback and display
+
+The editor owns a 96 MiB least-recently-used cache of completed timeline images. Its keys use project revision, frame and resolution. The worker records file size and timestamp for artwork and overlays along up to 16 nested levels and verifies them after rendering. Cache hits check those revisions again. Portal-edit views bypass the timeline cache. Changing a project or quality setting clears the entries and invalidates in-flight work.
+
+The UI keeps one render request outstanding. When playback has no pending demand the worker may fill the next two timeline slots, wrapping only on repeating routes. Speculative images wait for the timeline clock. Adaptive resolution uses the project frame interval. Each renderer retains up to 16 parsed SVG renderers in its own thread. A separate 128 MiB raster cache remains per renderer.
+
+An optional QOpenGLWidget presents the preview using the same canvas drawing routine as the CPU path. Hardware support depends on the driver. OpenGL is excluded from offscreen tests and headless encoding. There is no project format change.
