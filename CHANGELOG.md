@@ -1,3 +1,8 @@
+# 2.8.1 • Windows startup fix
+
+- Use 2.8.1 in place of 2.8.0 on Windows. The previous tracking worker imported two missing runtime symbols at startup.
+- Check editor imports against the bundled DLL exports during MSI verification.
+
 # 2.8.0 • Motion tracking and mask controls
 
 - Follow a textured region locally and review up to 16 editable polygon keys.

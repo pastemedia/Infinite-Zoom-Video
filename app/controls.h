@@ -573,7 +573,12 @@ inline QMap<int, QPolygonF> followMask(QWidget *parent, VideoLayer clip, int fps
     std::atomic<int> percent{0};
     QMap<int, QPolygonF> result;
     QString failure;
-    auto worker = QThread::create([&] {
+    // Keep std::future and compiler-specific TLS imports out of the Windows executable.
+    struct TrackerThread final : QThread {
+        std::function<void()> task;
+        void run() override { task(); }
+    } worker;
+    worker.task = [&] {
         try {
             result = trackPolygon(clip, fps, [&](int n) {
                 percent.store(n);
@@ -582,16 +587,15 @@ inline QMap<int, QPolygonF> followMask(QWidget *parent, VideoLayer clip, int fps
         } catch (const std::exception &e) {
             failure = QString::fromUtf8(e.what());
         }
-    });
+    };
     QTimer tick;
     QObject::connect(&tick, &QTimer::timeout, &progress, [&] { progress.setValue(percent.load()); });
-    QObject::connect(worker, &QThread::finished, &progress, &QDialog::accept, Qt::QueuedConnection);
+    QObject::connect(&worker, &QThread::finished, &progress, &QDialog::accept, Qt::QueuedConnection);
     tick.start(80);
-    worker->start();
+    worker.start();
     bool stopped = progress.exec() != QDialog::Accepted || progress.wasCanceled();
     cancel.store(true);
-    worker->wait();
-    delete worker;
+    worker.wait();
     if (stopped)
         return {};
     check(failure.isEmpty(), failure);

@@ -20,6 +20,9 @@ for name in ("DejaVuSans-Bold.ttf", "LICENSE.txt"):
         raise RuntimeError(f"Missing or changed caption font file: {name}")
 if not any(name.startswith('libopenh264-') for name in dlls) or not (payload / 'licenses/openh264/LICENSE').is_file():
     raise RuntimeError('Missing bundled OpenH264 runtime or license')
+# DLL names alone miss ABI mismatches between the compiler and the packaged runtime.
+exports = {}
+imports = []
 for path in payload.rglob('*'):
     if path.suffix.lower() not in {'.dll', '.exe'}:
         continue
@@ -30,6 +33,26 @@ for path in payload.rglob('*'):
         if lib in dlls or lib.startswith('api-ms-win-') or lib.removesuffix('.dll') in windows:
             continue
         raise RuntimeError(f'{path} needs unbundled library {lib}')
+    if path.parent == payload and path.suffix.lower() == '.dll':
+        exports[path.name.lower()] = set(re.findall(
+            r'^\s*\[\s*\d+\]\s+(?:\+base\[\s*\d+\]\s+[\da-fA-F]+\s+)?(\S+)',
+            pe.partition('[Ordinal/Name Pointer]')[2], re.M))
+    if path.name == 'omegazoom.exe':
+        for block in pe.split('DLL Name: ')[1:]:
+            lib = block.split()[0].lower()
+            if lib in dlls:
+                names = set(re.findall(r'^\s*[\da-fA-F]+\s+(?:<none>\s+)?[\da-fA-F]+\s+(\S+)',
+                                       block.split('\n\n')[0], re.M))
+                if not names:
+                    raise RuntimeError(f'Could not parse imports for {lib}')
+                imports.append((lib, names))
+if not imports:
+    raise RuntimeError('No bundled editor imports detected')
+for lib, names in imports:
+    missing = names - exports[lib]
+    if missing:
+        raise RuntimeError(f'{lib} lacks editor imports: {sorted(missing)[:5]}')
+print('PASS:', sum(len(names) for _, names in imports), 'editor imports resolved in bundled DLLs')
 if 'Template: x64;' not in subprocess.check_output(['msiinfo','suminfo',installer], text=True):
     raise RuntimeError('Unexpected installer architecture')
 with tempfile.TemporaryDirectory() as directory:
