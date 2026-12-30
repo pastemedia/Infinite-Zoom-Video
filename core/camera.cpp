@@ -151,9 +151,25 @@ Pose Route::at(double frame) const {
     int i = std::min(int(ends.size() - 1),
                      int(std::upper_bound(ends.begin(), ends.end(), t) - ends.begin()));
     double f = qBound(0., 1 + (t - ends[i]) / moves[i], 1.);
+    return {i, progress(i, f)};
+}
+double Route::progress(int i, double f) const {
+    // Warp time with fixed endpoint velocities. Derivative stays positive at both extremes.
+    f += steps[i].ramp * 4 * f * f * (1 - f) * (1 - f);
     double u = f * f * (3 - 2 * f) +
                moves[i] / distances[i] * f * (1 - f) * ((1 - f) * tangents[i] - f * tangents[i + 1]);
-    return {i, qBound(0., u, 1.)};
+    return qBound(0., u, 1.);
+}
+double Route::position(int i, double u) const {
+    double lo = 0, hi = 1;
+    for (int j = 0; j < 32; ++j) {
+        double mid = (lo + hi) * .5;
+        if (progress(i, mid) < u)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return ends[i] - moves[i] * (1 - (lo + hi) * .5);
 }
 QTransform placement(const Step &s, QSize sz) {
     if (!s.quad.isEmpty())

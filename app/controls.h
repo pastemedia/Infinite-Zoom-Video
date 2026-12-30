@@ -526,20 +526,14 @@ inline bool endlessDialog(QWidget *parent, Project &project, int &frame) {
 }
 
 inline int keyFrame(const Project &p, const Route &r, int index, double position) {
-    double lo = r.ends[index] - r.moves[index], hi = r.ends[index];
-    auto frameAt = [&](double t) {
-        if (p.mode == "Loop")
-            return p.count() * (r.endless.outward ? 1 - t : t) / r.endless.cycles;
-        return p.count() * (p.mode == "Reverse" ? 1 - t : p.mode == "Ping-pong" ? t / 2 : t);
-    };
-    for (int i = 0; i < 24; ++i) {
-        double t = (lo + hi) * .5;
-        if (r.at(frameAt(t)).u < position)
-            lo = t;
-        else
-            hi = t;
-    }
-    return qBound(0, qRound(frameAt(lo)), p.count() - 1);
+    double pos = r.position(index, position);
+    if (p.mode == "Loop")
+        pos = (r.endless.outward ? 1 - pos : pos) / r.endless.cycles;
+    else if (p.mode == "Reverse")
+        pos = 1 - pos;
+    else if (p.mode == "Ping-pong")
+        pos *= .5;
+    return qBound(0, qRound(p.count() * pos), p.count() - 1);
 }
 inline bool motionDialog(QWidget *parent, Project &p, int index, QString shot = {}) {
     GridEditor grid(

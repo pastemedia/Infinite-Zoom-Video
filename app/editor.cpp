@@ -1,3 +1,4 @@
+#include "cinematic.h"
 #include "controls.h"
 #include "core/automation.h"
 #include "core/studio.h"
@@ -903,7 +904,7 @@ class Editor : public QMainWindow {
         frames.clear();
     }
     QProcess worker;
-    bool glFailed = false;
+    bool glFailed = false, autoGpu = true;
     QAction *accelerated = nullptr;
     QAction *gpuExport = nullptr;
     QComboBox *blur = new QComboBox;
@@ -1300,18 +1301,7 @@ class Editor : public QMainWindow {
             int count = r.ends.size();
             for (int i = 0; i < count; i++)
                 for (const auto &key : r.steps[i].keys) {
-                    double lo = 0, hi = 1;
-                    for (int j = 0; j < 20; j++) {
-                        double t = (lo + hi) * .5;
-                        double v =
-                            t * t * (3 - 2 * t) + r.moves[i] / r.distances[i] * t * (1 - t) *
-                                                      ((1 - t) * r.tangents[i] - t * r.tangents[i + 1]);
-                        if (v < key.at)
-                            lo = t;
-                        else
-                            hi = t;
-                    }
-                    double pos = r.ends[i] - r.moves[i] * (1 - lo);
+                    double pos = r.position(i, key.at);
                     if (r.mode == "Loop") {
                         for (int cycle = 0; cycle < r.endless.cycles; ++cycle)
                             ribbon->markers
@@ -1405,7 +1395,9 @@ class Editor : public QMainWindow {
                 return;
             int offset = 1;
             // Limit speculative decoding by pixel cost and keep the audio clock authoritative.
-            int horizon = qBound(2, 3000000 / (size.width() * size.height()), 6);
+            int horizon =
+                qBound(2, (canvas->surface ? 6000000 : 3000000) / (size.width() * size.height()),
+                       canvas->surface ? 12 : 6);
             for (; offset <= horizon; offset++) {
                 frame = timeline->value() + offset;
                 if (frame >= project.count()) {
@@ -1808,6 +1800,115 @@ class Editor : public QMainWindow {
             note("Endless camera applied. Space plays the loop. Check loop reviews the seam.");
         }
     }
+    void optimizeLoop() {
+        if (project.mode != "Loop" || steps().empty()) {
+            note("Select Loop first.");
+            return;
+        }
+        stop();
+        guard([&] {
+            auto size = QSize(project.w, project.h).scaled(256, 256, Qt::KeepAspectRatio);
+            auto score = [&](const Project &p) {
+                auto sample = [&](int n) {
+                    return ImagePipe::frame(p, n, size, true).convertToFormat(QImage::Format_RGB32);
+                };
+                auto diff = [](const QImage &a, const QImage &b) {
+                    double d = 0;
+                    for (int i = 0; i < a.sizeInBytes(); i++)
+                        d += qAbs(a.constBits()[i] - b.constBits()[i]);
+                    return d / a.sizeInBytes();
+                };
+                auto first = sample(0), last = sample(p.count() - 1);
+                double jump = diff(first, last),
+                       ref = (diff(sample(1), first) + diff(sample(p.count() - 2), last)) / 2;
+                return jump + qAbs(jump - ref);
+            };
+            auto best = project;
+            double before = score(project), minimum = before;
+            QProgressDialog progress("Comparing loop boundaries…", "Cancel", 0, 9, this);
+            progress.setWindowModality(Qt::WindowModal);
+            progress.setMinimumDuration(0);
+            int n = 0;
+            for (auto transition : {"Hard", "Feather", "Dissolve"})
+                for (double factor : {1., 1.5, 2.}) {
+                    progress.setValue(n++);
+                    if (progress.wasCanceled())
+                        return;
+                    auto candidate = project;
+                    auto &last = candidate.steps().last();
+                    last.transition = transition;
+                    if (last.transition == "Feather" && !last.feather)
+                        last.feather = 24;
+                    if (factor != 1)
+                        last.weight =
+                            qMin(10000., factor * (last.weight ? last.weight
+                                                               : Route(project).distances.last()));
+                    double d = score(candidate);
+                    if (d < minimum) {
+                        minimum = d;
+                        best = candidate;
+                    }
+                }
+            progress.close();
+            if (minimum >= before) {
+                note("Current seam scored best. No changes made.");
+                return;
+            }
+            if (QMessageBox::question(
+                    this, "Optimize loop",
+                    QString("Boundary score %1 → %2 (lower is better). Apply %3 to the last portal "
+                            "with weight %4? This can shift scene timing against audio.")
+                        .arg(before, 0, 'f', 3)
+                        .arg(minimum, 0, 'f', 3)
+                        .arg(best.steps().last().transition)
+                        .arg(best.steps().last().weight)) == QMessageBox::Yes) {
+                change([&] { project = best; }, true);
+                seek(project.count() - 1);
+            }
+        });
+    }
+    void studio() {
+        if (row() < 0 || row() >= Route(project).ends.size()) {
+            note("Select a scene with an outgoing move.");
+            return;
+        }
+        stop();
+        guard([&] {
+            auto draft = project;
+            int frame = 0, i = row();
+            if (cinematic(this, draft, i, frame)) {
+                draft.validate();
+                change([&] { project = draft; }, true, i);
+                seek(frame);
+            }
+        });
+    }
+    void photoDepth() {
+        if (row() < 0 || worker.state() != QProcess::NotRunning) {
+            note("Select a scene and finish the current job first.");
+            return;
+        }
+        stop();
+        bool ok = false;
+        int threshold = QInputDialog::getInt(this, "Estimate photo depth",
+                                             "Foreground threshold (%) · higher selects nearer details",
+                                             50, 10, 90, 1, &ok);
+        if (!ok)
+            return;
+        auto out = QFileDialog::getSaveFileName(this, "Save a new layered project package",
+                                                "Photo depth.ozmp", "Omega package (*.ozmp)");
+        if (out.isEmpty())
+            return;
+        if (!out.endsWith(".ozmp", Qt::CaseInsensitive))
+            out += ".ozmp";
+        guard([&] {
+            check(!QFileInfo::exists(out), "Choose a new package name.");
+            startExport({"depth", "--step", QString::number(row() + 1), "--threshold",
+                         QString::number(threshold), "--out", out});
+            pauseButton->hide();
+            note("Estimating depth locally…");
+        });
+    }
     void checkLoop() {
         if (project.mode != "Loop" && project.mode != "Ping-pong") {
             note("Select Loop or Ping-pong in Direction first.");
@@ -2030,7 +2131,7 @@ class Editor : public QMainWindow {
         dialog.exec();
     }
     QString batchLabel;
-    void generate(bool expand, QString shot = {}) {
+    void generate(bool expand, QString shot = {}, bool neural = false) {
         if (row() < 0 || (!expand && steps().size() < 2)) {
             note(expand ? "Select an image to expand." : "Import two or more scenes first.");
             return;
@@ -2043,7 +2144,7 @@ class Editor : public QMainWindow {
         auto cancel = std::make_shared<std::atomic_bool>(false);
         connect(progress, &QProgressDialog::canceled, this, [cancel] { *cancel = true; });
         progress->show();
-        assets.start([this, p = project, index = row(), expand, progress, cancel, shot] {
+        assets.start([this, p = project, index = row(), expand, progress, cancel, shot, neural] {
             JourneyDraft draft;
             QImage outer, preview;
             QString error;
@@ -2055,7 +2156,7 @@ class Editor : public QMainWindow {
                     return ImagePipe::frame(isolatedScene(p, i), 0, size);
                 };
                 if (expand) {
-                    outer = expandArtwork(read(index), *cancel);
+                    outer = expandArtwork(read(index), *cancel, neural);
                     preview = outer.scaled(620, 350, Qt::KeepAspectRatio, Qt::SmoothTransformation);
                 } else {
                     draft = planJourney(p, read, *cancel, [&](int done) {
@@ -2320,6 +2421,18 @@ class Editor : public QMainWindow {
             return false;
         history(false);
         return project.json() == after;
+    }
+    bool studioSmoke(const QString &shot) {
+        if (steps().empty() || shot.isEmpty() || QFileInfo::exists(shot))
+            return false;
+        int frame = 0;
+        auto draft = project;
+        draft.steps()[0].keys.clear();
+        if (!cinematic(this, draft, 0, frame, shot))
+            return false;
+        auto s = draft.steps().first();
+        return s.keys.size() == 1 && qAbs(s.keys[0].at - .63) < .001 && s.keys[0].dy != 0 &&
+               s.ramp == .65 && frame == keyFrame(draft, Route(draft), 0, s.keys[0].at);
     }
     bool cameraSmoke(const QString &shot) {
         if (steps().size() != 3 || (!shot.isEmpty() && QFileInfo::exists(shot)))
@@ -2845,9 +2958,14 @@ class Editor : public QMainWindow {
         exportButton = button(top, "Export", [&] { exportJob(); }, "Ctrl+E");
         exportButton->setObjectName("accent");
         auto tools = menuBar()->addMenu("&Journey");
+        tools->addAction("Camera studio…", this, [this] { studio(); }, QKeySequence("Ctrl+Shift+D"));
+        tools->addAction("Optimize loop…", this, [this] { optimizeLoop(); });
+        tools->addAction("Estimate photo depth…", this, [this] { photoDepth(); });
+        tools->addAction("Neural border expansion…", this, [this] { generate(true, {}, true); });
         gpuExport = tools->addAction("Render exports with OpenGL");
         gpuExport->setCheckable(true);
-        gpuExport->setToolTip("Use the graphics driver for artwork. Encoding remains on CPU.");
+        gpuExport->setToolTip(
+            "Use the graphics driver for artwork. 4K MP4 tries NVIDIA NVENC with CPU fallback.");
         tools->addAction(
             "Automatic journey…", this, [&] { generate(false); }, QKeySequence("Ctrl+Shift+J"));
         tools->addAction("Expand artwork…", this, [&] { generate(true); });
@@ -2927,6 +3045,7 @@ class Editor : public QMainWindow {
         accelerated = view->addAction("OpenGL preview");
         accelerated->setCheckable(true);
         connect(accelerated, &QAction::triggered, this, [this](bool on) {
+            autoGpu = false;
             glFailed = false;
             invalidateFrames();
             request();
@@ -3119,6 +3238,13 @@ class Editor : public QMainWindow {
                 if (row() < 0)
                     return;
                 edit = false;
+                if (autoGpu) {
+                    autoGpu = false;
+                    if (canvas->accelerate(true)) {
+                        accelerated->setChecked(true);
+                        invalidateFrames();
+                    }
+                }
                 base = timeline->value() == timeline->maximum() ? 0 : timeline->value();
                 hits = shown = dropped = 0;
                 if (project.shutter && quality->currentIndex() != 3)
@@ -3671,7 +3797,9 @@ class Editor : public QMainWindow {
                 auto pos = progress.indexOf('\n');
                 auto o = QJsonDocument::fromJson(progress.left(pos)).object();
                 progress.remove(0, pos + 1);
-                if (o["stage"] == "cpu-fallback")
+                if (o["stage"] == "encoder-fallback")
+                    note("NVENC unavailable. Encoding with CPU…");
+                else if (o["stage"] == "cpu-fallback")
                     note("OpenGL unavailable. Continuing with CPU rendering.");
                 else if (o["stage"] == "rendering")
                     note("Rendering artwork with OpenGL…");
@@ -3698,8 +3826,12 @@ class Editor : public QMainWindow {
             pauseButton->hide();
             exportButton->setText("Export");
             note(!code && st == QProcess::NormalExit
-                     ? (batchFolder.isEmpty() ? QString("Export complete")
-                                              : "Batch complete  ·  " + batchFolder)
+                     ? (batchFolder.isEmpty()
+                            ? (worker.arguments().value(0) == "depth"
+                                   ? QString(
+                                         "Depth package ready. Open the .ozmp to edit the new route.")
+                                   : QString("Export complete"))
+                            : "Batch complete  ·  " + batchFolder)
                      : "Export interrupted. " +
                            QString::fromUtf8(worker.readAllStandardError()).left(200) +
                            (batchFolder.isEmpty() ? QString() : "  ·  " + batchFolder));
@@ -3718,7 +3850,7 @@ int main(int argc, char **argv) {
         return oz::serveImages(true);
     }
     if (argc > 1 && QStringList{"image-worker", "render", "align", "batch", "journey", "expand",
-                                "template", "apply-template"}
+                                "depth", "template", "apply-template"}
                         .contains(QString::fromLocal8Bit(argv[1]))) {
         qputenv("QT_QPA_PLATFORM", "offscreen");
         QGuiApplication app(argc, argv);
@@ -3787,6 +3919,9 @@ int main(int argc, char **argv) {
                               : editor.gallerySmoke(app.arguments().value(3));
             app.exit(result ? 0 : 1);
         });
+    if (app.arguments().value(2) == "--studio-test")
+        QTimer::singleShot(500, &editor,
+                           [&] { app.exit(editor.studioSmoke(app.arguments().value(3)) ? 0 : 1); });
     if (app.arguments().value(2) == "--camera-test")
         QTimer::singleShot(500, &editor,
                            [&] { app.exit(editor.cameraSmoke(app.arguments().value(3)) ? 0 : 1); });

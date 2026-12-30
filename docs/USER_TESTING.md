@@ -2,9 +2,11 @@
 
 Use this guide for an individual 20–25 minute session on Windows. No participants have been run through this guide yet. Recruit a mix of first-time video creators and editors familiar with timelines. Keep observations separate by experience level.
 
+Use [the offline form](Moderator.html) for the 3.0 camera session. Prepare a one-second project for the export task. Use the original tasks below for a separate navigation session.
+
 ## Setup
 
-Use a disposable local account, the 2.14.1 offline installer and a new writable project folder with 4 GiB free. Use the packaged demos. Record the screen size, Windows scaling, build and input method. Ask for consent before taking notes or recording. Use a participant code and avoid personal files. Do not demonstrate the editor first.
+Use a disposable local account, the 3.0.0 offline installer and a new writable project folder with 12 GiB free. Use the packaged demos. Record the screen size, Windows scaling, build and input method. Ask for consent before taking notes or recording. Use a participant code and avoid personal files. Do not demonstrate the editor first.
 
 Read aloud “We are testing the software. You can stop at any time. Please describe what you expect to happen as you work. If something looks uncertain, tell me what you would do next.”
 

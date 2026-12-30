@@ -13,6 +13,8 @@ stage = root / 'payload'
 stage.mkdir(parents=True, exist_ok=False)
 plugins = sdk / 'share/qt6/plugins'
 available = {f.name.lower(): f for f in (sdk/'bin').glob('*.dll')}
+extras = ff.parent/"extras"
+available.update({f.name.lower(): f for f in extras.glob("*.dll")})
 used = set()
 system = set()
 
@@ -34,6 +36,8 @@ def copy_binary(src, dest):
             system.add(lib.lower())
 
 
+copy_binary(extras/"onnxruntime.dll", stage)
+shutil.copy2(ff.parent/"depth.onnx", stage)
 for file in (root/'omegazoom.exe', ff/'ffmpeg.exe', ff/'ffprobe.exe'):
     copy_binary(file, stage)
 for plugin in ('platforms/qwindows.dll', 'platforms/qoffscreen.dll', 'imageformats/qjpeg.dll'):
@@ -43,6 +47,7 @@ print('System imports:', *sorted(system))
 shutil.copytree('assets/fonts', stage/'fonts')
 shutil.copytree('examples', stage/'examples', ignore=shutil.ignore_patterns('*.py'))
 shutil.copytree(sdk/'share/licenses', stage/'licenses')
+shutil.copytree(extras/"licenses", stage/"licenses", dirs_exist_ok=True)
 (stage/'licenses/miniaudio').mkdir(exist_ok=True)
 shutil.copy2('third_party/miniaudio/LICENSE', stage/'licenses/miniaudio/LICENSE')
 shutil.copy2(next((sdk/'share/icu').glob('*/LICENSE')), stage/'licenses/ICU.txt')

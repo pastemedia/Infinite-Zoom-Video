@@ -1,7 +1,7 @@
 # Windows x64 offline installer
 
-The 2.15.0 MSI embeds its cabinet and installs per user into
-`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\2.15.0`. Windows Installer creates the Start menu shortcut
+The 3.0.0 MSI embeds its cabinet and installs per user into
+`%LOCALAPPDATA%\Programs\OmegaInfiniteZoom\3.0.0`. Windows Installer creates the Start menu shortcut
 and the Open With entry for .ozmp. Use Installed apps to repair or uninstall.
 Keep projects outside that directory. This development MSI is unsigned.
 
@@ -11,7 +11,10 @@ Use a clean Debian 13 amd64 checkout with no spaces in the build path.
 
 ```sh
 apt-get install ca-certificates curl xz-utils zstd make gcc pkg-config nasm \
-  g++-mingw-w64-ucrt64 binutils-mingw-w64-ucrt64 ninja-build python3 wixl msitools
+  g++-mingw-w64-ucrt64 binutils-mingw-w64-ucrt64 ninja-build python3 python3-venv wixl msitools
+python3 -m venv build-env
+. build-env/bin/activate
+pip install cabarchive
 bash packaging/windows/build.sh
 ```
 
@@ -36,7 +39,7 @@ On a disposable clean Windows x64 user profile, run from PowerShell with an
 absolute path to the installer. Its .sha256 file must be alongside it.
 
 ```powershell
-./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-2.15.0-Windows-x64.msi
+./packaging/windows/test-installer.ps1 -Installer C:\Downloads\OmegaZoom-3.0.0-Windows-x64.msi
 ```
 
 The test temporarily limits PATH to system directories, installs the MSI,
@@ -47,3 +50,5 @@ With the 0.2.0, 1.0.0, 1.0.1, 1.1.0, 1.2.0, 1.3.0, 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1
 working directory. The windows-x64 distribution branch runs this test through
 the workflow in check-installer.yml. The MSVC build on main is a separate
 source compatibility check.
+
+For a signed build install osslsigncode and set OMEGA_PFX and OMEGA_PASSWORD_FILE to private files outside the checkout. Set OMEGA_TIMESTAMP_URL to the publisher’s HTTPS RFC 3161 service. Build on a clean host. The script verifies the signed executable before hashing the payload, then signs and verifies the MSI before computing the checksum. Leaving all three variables unset produces an unsigned development build. Check both signatures on Windows with Get-AuthenticodeSignature before release.

@@ -28,10 +28,13 @@ while read -r hash file; do
         tar -xf "$base/$file" -C "$base"
     fi
 done < "$build/sources.sha256"
+python3 "$build/extras.py"
 bash "$build/cross.sh"
 bash "$build/media.sh"
+bash "$build/sign.sh" build/win/omegazoom.exe
 python3 "$build/stage.py"
 python3 "$build/msi.py"
+bash "$build/sign.sh" build/win/OmegaZoom-3.0.0-Windows-x64.msi
 LC_ALL=C python3 "$build/verify.py"
 (cd build/win && for msi in OmegaZoom-*-Windows-x64.msi; do
     sha256sum "$msi" > "$msi.sha256"

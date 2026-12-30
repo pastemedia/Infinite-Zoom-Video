@@ -1,4 +1,4 @@
-Omega Infinite Zoom Studio 2.15.0 for Windows x64
+Omega Infinite Zoom Studio 3.0.0 for Windows x64
 https://github.com/pastemedia/Infinite-Zoom-Video
 
 Offline development build. Windows 10/11 x64 required. No additional SDK, network,
@@ -19,3 +19,11 @@ before redistribution. See licenses for component terms. No warranty is provided
 MSYS2 UCRT64 package versions, checksums and build instructions are in
 packaging/windows in the source repository. Package recipes and source links
 are at https://github.com/msys2/MINGW-packages and https://packages.msys2.org/.
+
+Local depth uses the Apache 2.0 Depth Anything V2 Small model, quantized ONNX
+conversion by onnx-community. See licenses/Depth-Anything-Apache.txt.
+ONNX Runtime 1.20.1 is distributed under MIT. See licenses/ONNX-LICENSE and
+licenses/ONNX-ThirdPartyNotices.txt. The Microsoft Visual C++ runtime is
+deployed app-local. NVIDIA codec headers are covered by licenses/NVIDIA.txt.
+NVENC encoding requires a compatible NVIDIA GPU and installed graphics driver.
+The offline software encoder is available without that driver.

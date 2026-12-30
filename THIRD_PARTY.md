@@ -1,6 +1,6 @@
 # Third-party inventory for development
 
-## Windows offline MSI 2.15.0
+## Windows offline MSI 3.0.0
 
 The MSI is a separate distribution from the Linux test build. It embeds Qt Base (including OpenGL and OpenGL Widgets) and Qt SVG 6.12.1, the MinGW runtime, libarchive 3.8.12, WebP 1.6.0, libvpx 1.17.0, Opus 1.6.1 and the transitive DLLs selected by the PE import scan. FFmpeg and FFprobe are built from unmodified FFmpeg 7.1.2 source with networking disabled. The sources.sha256 manifest in packaging/windows identifies the exact SDK packages and FFmpeg archive. The installed licenses folder, NOTICE.txt and SHA256SUMS.txt describe the binary payload.
 
@@ -32,3 +32,11 @@ Codec patent rights are separate from the software licenses. Do not assume cover
 No third-party library binaries, fonts or music are bundled in the source archive. Artwork under examples was generated specifically for this project by examples/generate.py using geometry and seeded random values. It contains no downloaded imagery.
 
 Before distributing binaries, audit the exact shipped Qt modules and applicable LGPL or commercial terms, WebP and libarchive notices, transitive dependencies, the chosen encoder configuration and patents, runtime redistribution, tool terms, and source/relink obligations. Record exact build flags, releases, binary hashes, licenses, patches, security scan results and SBOM. The development inventory is incomplete for distribution.
+
+## Local inference and video encoding
+
+- [Depth Anything V2 Small](https://huggingface.co/onnx-community/depth-anything-v2-small) by the Depth Anything authors, ONNX quantization by onnx-community, Apache 2.0. The Windows build includes the quantized model unchanged.
+- Microsoft ONNX Runtime 1.20.1 from NuGet, MIT. The vendored C API header is under third_party/ort. The MSI includes its license and third-party notices. Microsoft Visual C++ 14 app-local runtimes come from the pinned Microsoft x64 redistributable under Microsoft terms. Review redistribution rights before production distribution.
+- FFmpeg nv-codec-headers n12.2.72.0, NVIDIA permissive header license. A supported NVIDIA driver provides the optional hardware interface. No driver is included.
+
+See packaging/windows/extras.py for pinned downloads and SHA-256 values. Editing, inference and exports use local files.

@@ -505,6 +505,25 @@ int main(int argc, char **argv) {
         auto p = Project::read("examples/Journey.ozm");
         check(p.count() == 900, "frame count");
         auto endless = Project::read("examples/Endless.ozm");
+        for (double amount : {-1., .65, 1.}) {
+            auto draft = endless;
+            draft.steps()[0].ramp = amount;
+            Route route(draft);
+            double last = -1;
+            for (int j = 0; j <= 200; j++) {
+                double t = j / 200., u = route.progress(0, t);
+                check(u > last && qAbs(route.position(0, u) -
+                                       (route.ends[0] - route.moves[0] * (1 - t))) < 1e-7,
+                      "Ramp inverse and monotonicity");
+                last = u;
+            }
+            check(Project::parse(draft.json(), QDir::current()).steps()[0].ramp == amount,
+                  "Ramp round trip");
+            check(applyTemplate(endless, makeTemplate(draft)).steps()[0].ramp == amount,
+                  "Ramp template");
+            draft.steps()[0].ramp = 1.1;
+            fails([&] { draft.validate(); });
+        }
         auto cycleProject = endless;
         cycleProject.endless.cycles = 2;
         Route inward(cycleProject);

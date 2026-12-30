@@ -417,6 +417,7 @@ struct Step {
     QPolygonF mask, quad;
     std::array<double, 3> seam{}; // Per-channel exposure stops, local to this portal.
     QList<CameraKey> keys;
+    double ramp = 0;
 };
 struct EndlessCamera {
     int cycles = 1;
@@ -462,6 +463,8 @@ struct Route {
     int frames;
     EndlessCamera endless;
     double phase(double frame) const;
+    double progress(int index, double fraction) const;
+    double position(int index, double u) const;
     explicit Route(const Project &);
     Pose at(double frame) const;
 };

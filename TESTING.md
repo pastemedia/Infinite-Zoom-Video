@@ -21,14 +21,14 @@ See [Windows packaging](packaging/windows/README.md) for the native PowerShell t
 
 ## Installed export qualification
 
-Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 2.15.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
+Run **Windows installed export qualification** from GitHub Actions. The workflow uses two disposable Windows Server 2025 runners. It pins the 3.0.0 distribution commit and MSI digest independently of the development branch. Update both pins and the installation path together when qualifying a new MSI.
 
 Each runner installs the MSI, packages and reopens a demo in a Unicode path, exercises the editor at 150% Qt scale, renders Journey as 1080p H.264 MP4 or InfiniteBook as 1080p VP9 WebM to another Unicode path and probes its frame count, frame rate and duration. InfiniteBook also checks the two frames on either side of the loop with the installed decoder. The workflow saves an editor screenshot, frame progress and a JSON report, then removes the installation. The reports measure peak committed memory for the Python harness and all its descendants in a 4 GiB Windows Job Object. This limit excludes Windows itself. It does not reproduce a physical 4 GB PC or a disconnected network.
 
 For a local run with the same MSI already installed on a disposable Windows x64 system, use 64-bit Python 3.11+ from a directory without an existing evidence folder. Run one demo per fresh working directory.
 
 ```powershell
-python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\2.15.0" Journey
+python tests/installed.py "$env:LOCALAPPDATA\Programs\OmegaInfiniteZoom\3.0.0" Journey
 ```
 
 ## Narration monitoring
@@ -134,3 +134,9 @@ Run the scene-search CTest against Endless. With Lagoon selected, type Ember wit
 ## Compare parallax
 
 The camera-preview test uses Endless with a custom hold and weight. It sets three cycles and depth 1.76, selects Spiral out and inspects frame 71. It compares divider endpoints below the labels, verifies timing, direction, parallax strength and playhead on Apply, exercises undo and redo, then cancels a second draft. The installer runs this check against its bundled editor and captures camera.png. On a flat route the depth and comparison controls should be disabled.
+
+## Camera studio release checks
+
+Run `omegazoom examples/Endless.ozm --studio-test studio.png -platform offscreen` with a fresh output path. Verify a midpoint preset, changed pan, a 63% key and a 65% speed ramp. Core tests exercise ramp inversion, validation, template reuse and old projects.
+
+Run `python tests/cinematic.py build/release/omegazoom` after placing the pinned depth.onnx and libonnxruntime.so beside the Linux executable. The runtime comes from runtimes/linux-x64/native in the NuGet archive listed in packaging/windows/extras.py. Inspect the final encoder name. Repeat on a Windows PC with an NVENC-capable driver and confirm h264_nvenc. Record GPU, driver, proxy size, frame skips and export duration. Use docs/Moderator.html for consented human sessions.

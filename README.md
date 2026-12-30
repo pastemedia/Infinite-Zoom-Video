@@ -4,11 +4,23 @@ Native C++20 / Qt 6 development build. Create an endless loop or a one-way camer
 
 ## Install on Windows x64
 
-**Windows users** Install 2.15.0 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 3.0.0 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.15.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.15.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-3.0.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-3.0.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.15.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-3.0.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+
+## Camera studio
+
+1. Open **Endless**, select a scene and choose **Journey → Camera studio** (Ctrl+Shift+D). A one-way route needs a following scene.
+2. Choose an animated preset to set the midpoint. Drag the gold dot over the source. The dashed frame shows the local crop. The small preview includes the full composition.
+3. Click a lane and add a key. Adjust pan, stops or roll. Drag a lane marker horizontally to retime all four channels together. Ramp towards Early to gain speed earlier or Late to delay the push. OK commits one undoable edit.
+4. Press Space. The first playback attempts OpenGL automatically. Use **View → OpenGL preview** to change it. Playback speed depends on the driver and artwork.
+5. **Journey → Optimize loop** compares nine combinations of last-portal transition and timing at proxy size. It offers a change only for a lower boundary score. Review audio timing and fine detail afterwards.
+
+**Estimate photo depth** saves a new package with a layered route. Open it and compare parallax in Endless camera. Adjust the threshold on the original and retry if edges bleed. Hidden details are approximated. **Neural border expansion** learns color changes from the selected image and extends textures. It can repeat patterns and cannot reliably invent unseen objects.
+
+Select **2160p-mp4** for 4K. Encoding tries NVIDIA NVENC and retries with software on failure. The CLI accepts `--cpu-encode` or `--nvenc`. Frame rendering and video encoding are separate. Allow space for the intermediate PNG sequence.
 
 ## Find your way around the editor
 
@@ -250,6 +262,6 @@ A job stores a snapshot, hashes and a checksum per committed PNG. A checkpoint c
 ## Limits of this build
 
 - 32 million pixels per raster, extended to 256 million for normal-orientation JPEGs with regional decoding. WebP files and portable assets have a 128 MiB limit. SVG uses a constrained 2 MiB subset with shapes, groups, paths and gradients. Convert text to paths. Scripts, embedded images, stylesheets and external references are rejected.
-- Canvas presets are 1920×1080, 1080×1920 and 1080 square. MP4 profiles fit the long edge to 1920 or 1280. WebM profiles fit the long edge to 3840, 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. The 2160p-webm preset needs considerable disk space for intermediate PNGs.
+- Canvas presets are 1920×1080, 1080×1920 and 1080 square. MP4 profiles fit the long edge to 3840, 1920 or 1280. WebM profiles fit the long edge to 3840, 1920 or 1280 with even dimensions. PNG sequences use project pixels. Frame rates are 24, 25 or 30 fps. The 2160p-webm preset needs considerable disk space for intermediate PNGs.
 - A route has up to 4096 steps. Each frame draws up to 16 visible levels. An illustrated loop works best with nested portals well below full size. Large rotation can reveal the backdrop. Review the rendered transition visually.
 - This is a developer build. Installation, commercial redistribution, accessibility and low-memory targets still require qualification.

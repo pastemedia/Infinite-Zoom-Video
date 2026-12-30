@@ -8,11 +8,11 @@ permissions:
 jobs:
   installed:
     runs-on: windows-2022
-    timeout-minutes: 12
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Test native install, UI, export, repair and removal
-        run: ./test-installer.ps1 -Installer (Get-Item OmegaZoom-2.15.0-Windows-x64.msi).FullName
+        run: ./test-installer.ps1 -Installer (Get-Item OmegaZoom-3.0.0-Windows-x64.msi).FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -23,6 +23,7 @@ jobs:
             editor.png
             demos.png
             camera.png
+            studio.png
             alignment.png
             perspective.png
             matches.png

@@ -29,7 +29,43 @@ QPointF focus(const QImage &image) {
 // Nonparametric texture synthesis. Train on overlapping source patches in
 // each direction. Match a known four-pixel strip, then quilt the next strip.
 // Transposing the coordinate system lets the second pair of sides fill corners.
-void grow(QImage &out, QRect known, bool vertical, int direction, const std::atomic_bool &cancel) {
+// Train a tiny nonlinear autoregressive network per direction on this image.
+// Predict the next luminance residual from four gradients. Patch quilting
+// supplies high-frequency detail that a point predictor would smooth out.
+struct BorderNet {
+    std::array<std::array<double, 4>, 8> weights{};
+    std::array<double, 8> output{};
+    BorderNet() {
+        QRandomGenerator rng(622);
+        for (auto &unit : weights)
+            for (auto &v : unit)
+                v = rng.generateDouble() - .5;
+    }
+    template <class Read> double predict(Read read, bool learn = false) {
+        std::array<double, 4> x;
+        for (int i = 0; i < 4; ++i)
+            x[i] = std::clamp((read(i) - read(i + 1)) / 32., -1., 1.);
+        std::array<double, 8> h{};
+        double y = 0;
+        for (int i = 0; i < 8; ++i) {
+            for (int j = 0; j < 4; ++j)
+                h[i] += weights[i][j] * x[j];
+            h[i] = std::tanh(h[i]);
+            y += h[i] * output[i];
+        }
+        if (learn) {
+            double error = .015 * std::clamp((read(-1) - read(0)) / 32. - y, -1., 1.);
+            for (int i = 0; i < 8; ++i) {
+                for (int j = 0; j < 4; ++j)
+                    weights[i][j] += error * output[i] * (1 - h[i] * h[i]) * x[j];
+                output[i] += error * h[i];
+            }
+        }
+        return std::clamp(y * 32., -16., 16.);
+    }
+};
+void grow(QImage &out, QRect known, bool vertical, int direction, const std::atomic_bool &cancel,
+          bool neural) {
     int width = vertical ? out.height() : out.width();
     int start = vertical ? known.left() : known.top(), end = vertical ? known.right() : known.bottom();
     int lo = vertical ? known.top() : known.left(), hi = vertical ? known.bottom() : known.right();
@@ -48,6 +84,14 @@ void grow(QImage &out, QRect known, bool vertical, int direction, const std::ato
             covariance += change * (qGray(pixel(x + direction, y)) - current);
             variance += change * change;
         }
+    BorderNet net;
+    if (neural) {
+        QRandomGenerator train(123);
+        for (int k = 0; k < 24000; k++) {
+            int x = train.bounded(lo + 5, hi - 4), y = train.bounded(start, end + 1);
+            net.predict([&](int i) { return qGray(pixel(x - i * direction, y)); }, true);
+        }
+    }
     double gain = qBound(0., covariance / variance, .95);
     QRandomGenerator rng(1701);
     constexpr int patch = 16, overlap = 4;
@@ -94,9 +138,14 @@ void grow(QImage &out, QRect known, bool vertical, int direction, const std::ato
                     auto prior = pixel(edge, y + j);
                     int gradient = qGray(prior) - qGray(pixel(edge - direction, y + j));
                     int delta = qBound(-24, qRound(gradient * gain * i), 24);
+                    if (neural) {
+                        auto predicted = net.predict(
+                            [&](int offset) { return qGray(pixel(edge - offset * direction, y + j)); });
+                        delta = qBound(-36, qRound(predicted * i), 36);
+                    }
                     auto above = y > start ? pixel(edge + i * direction, y - 1) : sample;
                     auto blend = [&](int a, int b, int c) {
-                        int t = qMin(5, i), u = qMin(5, j + 1);
+                        int t = neural ? qMin(5, 1 + i / 3) : qMin(5, i), u = qMin(5, j + 1);
                         b = qBound(0, b + delta, 255);
                         return ((a * t + b * (5 - t)) * u + c * 5 * (5 - u) + 12) / 25;
                     };
@@ -109,7 +158,7 @@ void grow(QImage &out, QRect known, bool vertical, int direction, const std::ato
     }
 }
 } // namespace
-QImage expandArtwork(const QImage &input, const std::atomic_bool &cancel) {
+QImage expandArtwork(const QImage &input, const std::atomic_bool &cancel, bool neural) {
     check(input.width() >= 64 && input.height() >= 64, "Canvas too small");
     QImage out(input.size(), QImage::Format_RGB32);
     check(!out.isNull(), "Cannot allocate expanded image");
@@ -122,11 +171,11 @@ QImage expandArtwork(const QImage &input, const std::atomic_bool &cancel) {
         p.drawImage(inner, input);
     }
     for (int dir : {-1, 1})
-        grow(out, inner, false, dir, cancel);
+        grow(out, inner, false, dir, cancel, neural);
     inner.setLeft(0);
     inner.setRight(out.width() - 1);
     for (int dir : {-1, 1})
-        grow(out, inner, true, dir, cancel);
+        grow(out, inner, true, dir, cancel, neural);
     out.setColorSpace(QColorSpace::SRgb);
     return out;
 }

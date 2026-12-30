@@ -1,6 +1,7 @@
 #include "core/alignment.h"
 #include "core/automation.h"
 #include "core/studio.h"
+#include "depth.h"
 #include "exportprofile.h"
 #include "imagepipe.h"
 #include "narration.h"
@@ -189,7 +190,7 @@ int cli(QStringList args) {
             for (auto &l : s.overlays)
                 hashes << importAsset(l).hash;
         }
-        if (cmd == "journey" || cmd == "expand") {
+        if (cmd == "journey" || cmd == "expand" || cmd == "depth") {
             status = 2;
             auto output = arg("out");
             check(output.endsWith(".ozmp", Qt::CaseInsensitive) && !QFileInfo::exists(output),
@@ -215,8 +216,14 @@ int cli(QStringList args) {
                 int index = arg("step", "1").toInt();
                 check(index > 0 && index <= p.steps().size(), "Choose a valid one-based step");
                 --index;
-                auto outer = expandArtwork(image(index), cancel);
-                insertExpansion(p, index, outer, temp.filePath("expansion.png"));
+                if (cmd == "depth") {
+                    double threshold = arg("threshold", "50").toDouble();
+                    check(threshold >= 10 && threshold <= 90, "Depth threshold must be 10 to 90");
+                    depthRoute(p, index, image(index), temp.path(), qRound(2.55 * threshold));
+                } else {
+                    auto outer = expandArtwork(image(index), cancel, args.contains("--neural"));
+                    insertExpansion(p, index, outer, temp.filePath("expansion.png"));
+                }
             }
             cancelled();
             status = 6;
@@ -482,10 +489,15 @@ int cli(QStringList args) {
                               videoEncoder,
                               "-threads",
                               "4"};
+        const auto hardware = encode.indexOf("-c:v");
         if (mp4) {
             encode << "-g" << QString::number(p.fps * 2);
             if (videoEncoder == "libopenh264")
-                encode << "-b:v" << (preset == "720p-mp4" ? "6M" : "12M") << "-allow_skip_frames"
+                encode << "-b:v"
+                       << (preset == "720p-mp4"    ? "6M"
+                           : preset == "2160p-mp4" ? "38M"
+                                                   : "12M")
+                       << "-allow_skip_frames"
                        << "0";
             else
                 encode << "-preset" << "fast" << "-crf" << "18";
@@ -495,7 +507,24 @@ int cli(QStringList args) {
                    << "-crf" << "25" << "-b:v" << "0" << "-f" << "webm";
         }
         encode << tmp;
-        run("ffmpeg", encode);
+        bool encoded = false;
+        if (mp4 && !args.contains("--cpu-encode") &&
+            (preset == "2160p-mp4" || args.contains("--nvenc"))) {
+            QStringList hw = encode.mid(0, hardware);
+            hw << "-c:v" << "h264_nvenc" << "-preset" << "p5" << "-b:v"
+               << (preset == "2160p-mp4" ? "38M" : "12M") << "-g" << QString::number(p.fps * 2)
+               << "-movflags" << "+faststart" << "-f" << "mp4" << tmp;
+            try {
+                run("ffmpeg", hw);
+                encoded = true;
+                videoEncoder = "h264_nvenc";
+            } catch (const std::exception &) {
+                cancelled();
+                info({{"stage", "encoder-fallback"}});
+            }
+        }
+        if (!encoded)
+            run("ffmpeg", encode);
         if (!p.backing.file.isEmpty())
             mix.remove();
         auto probe =
@@ -528,7 +557,7 @@ int cli(QStringList args) {
         QFile::remove(manifest);
         lock.unlock();
         QDir().rmdir(job);
-        info({{"output", out}, {"elapsedMs", timer.elapsed()}});
+        info({{"output", out}, {"encoder", videoEncoder}, {"elapsedMs", timer.elapsed()}});
         return 0;
     } catch (const std::exception &e) {
         QTextStream(stderr) << e.what() << Qt::endl;

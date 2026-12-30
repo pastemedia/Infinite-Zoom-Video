@@ -170,3 +170,11 @@ maskOpacity defaults to 1. Optional opacityKeys holds up to 16 increasing percen
 A non-default camera writes an optional top-level `endless` object. It contains integer `cycles` (1–12), boolean `outward`, normalized `x` and `y` (±0.25), `pulse` (0–2 stops), `roll` (±20 degrees), `parallax` (0–2) and `depth` (eight signed multipliers from −2 to 2 in overlay order). Projects without it retain one inward cycle with no added motion. Templates carry the same object.
 
 Only Loop activates this transform. The route wraps fractional frame time, including negative shutter samples, and reverses phase for outward travel. Each cycle allocates its own holds. The camera uses sine and cosine for pan, sinusoidal roll, a constant safety crop and a cosine zoom envelope. Overlay displacement and scale are relative to the local scene before nesting. The project clock continues to drive timed media independently.
+
+## Camera studio and local inference
+
+A nonzero step `ramp` writes schema 19. Earlier projects default to zero. The allowed range is −1 to 1. Before Hermite interpolation, movement fraction t becomes t + 4 × ramp × t² × (1 − t)². This preserves endpoint velocities and keeps time strictly increasing. Both timeline markers and the camera preview invert the same curve by bisection. Camera lanes use normalized move position. The small preview maps it to the nearest frame of the first traversal.
+
+The optimizer samples the first and last two proxy frames. Its score is mean boundary change plus absolute deviation from the mean of the two adjacent changes. It compares the current settings against three transitions and three duration weights for the final portal. The score estimates visual continuity. It ignores audio.
+
+The depth worker normalizes RGB, runs a hash-checked Depth Anything V2 Small graph in local ONNX Runtime and rescales inverse depth using the 2nd and 98th percentiles. The cutout is feathered around the threshold. A flood fill from visible pixels approximates hidden background. A separate scene and route are packaged with the sources. The optional neural expansion mode fits four directional predictors to the source, each with four input gradients, eight tanh units and a luminance residual. Patch synthesis supplies the texture.

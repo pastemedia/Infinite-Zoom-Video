@@ -6,7 +6,8 @@ struct ExportProfile {
     QString suffix;
     QSize size;
     static QStringList names() {
-        return {"1080p-webm", "720p-webm", "2160p-webm", "1080p-mp4", "720p-mp4", "png-sequence"};
+        return {"1080p-webm", "720p-webm",    "2160p-webm", "1080p-mp4",
+                "720p-mp4",   "png-sequence", "2160p-mp4"};
     }
     static ExportProfile resolve(const QString &name, QSize size) {
         check(names().contains(name), "Unsupported preset");

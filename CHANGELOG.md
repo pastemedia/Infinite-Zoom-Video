@@ -1,3 +1,10 @@
+# 3.0.0 • Camera studio
+
+- Edit local camera paths and synced animation lanes. Audition animated presets and adjust speed ramps.
+- Try OpenGL on first playback and score loop transitions before applying a timing change.
+- Generate a layered depth package or extend artwork with a local neural border predictor.
+- Export 4K H.264 with optional NVIDIA encoding and software fallback.
+
 # 2.15.0 • Compare endless camera depth
 
 - Drag a divider over a single frame to compare the base camera with parallax. The preview shows the active overlay filename, frame, scene and cycle.

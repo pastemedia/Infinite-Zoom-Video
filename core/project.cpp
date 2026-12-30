@@ -291,6 +291,7 @@ Obj Project::json(QString root) const {
         }
         a.append(item);
     }
+    bool ramped = false;
     bool extended = false;
     for (auto i = routes.begin(); i != routes.end(); ++i) {
         Arr list;
@@ -324,6 +325,10 @@ Obj Project::json(QString root) const {
             if (p.seam != std::array<double, 3>{}) {
                 item["seamStops"] = Arr{p.seam[0], p.seam[1], p.seam[2]};
                 extended = true;
+            }
+            if (p.ramp) {
+                item["ramp"] = p.ramp;
+                ramped = true;
             }
             list.append(item);
         }
@@ -411,6 +416,8 @@ Obj Project::json(QString root) const {
                                 {"parallax", endless.parallax},
                                 {"depth", depths}};
     }
+    if (ramped)
+        result["schemaVersion"] = 19;
     if (shutter)
         result["shutter"] = shutter;
     Arr layers;
@@ -515,9 +522,9 @@ void Project::validate() const {
             check(scenes.contains(p.scene) && p.r >= .005 && p.r <= .95 && p.x >= 0 && p.y >= 0 &&
                       p.x + p.r <= 1.00000001 && p.y + p.r <= 1.00000001,
                   "Invalid portal or missing scene");
-            check(p.weight >= 0 && p.weight <= 10000 && p.hold >= 0 && p.hold <= 3600 &&
-                      std::abs(p.panX) <= .5 && std::abs(p.panY) <= .5 && std::abs(p.rotation) <= 180 &&
-                      p.feather >= 0 && p.feather <= 256 &&
+            check(qAbs(p.ramp) <= 1 && p.weight >= 0 && p.weight <= 10000 && p.hold >= 0 &&
+                      p.hold <= 3600 && std::abs(p.panX) <= .5 && std::abs(p.panY) <= .5 &&
+                      std::abs(p.rotation) <= 180 && p.feather >= 0 && p.feather <= 256 &&
                       QStringList{"Hard", "Feather", "Dissolve"}.contains(p.transition),
                   "Invalid transition");
             if (!p.quad.isEmpty())
@@ -561,7 +568,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 18, "Unsupported project format");
+    check(schema >= 1 && schema <= 19, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -690,6 +697,10 @@ Project Project::parse(const Obj &o, QDir d) {
             t.x = v["x"].toDouble(-1);
             t.y = v["y"].toDouble(-1);
             t.r = v["scale"].toDouble();
+            if (v.contains("ramp")) {
+                check(schema >= 19 && v["ramp"].isDouble(), "Invalid speed ramp");
+                t.ramp = v["ramp"].toDouble();
+            }
             t.weight = v["weight"].toDouble();
             t.hold = v["hold"].toDouble();
             t.rotation = v["rotation"].toDouble();
@@ -784,12 +795,14 @@ Project applyTemplate(const Project &source, const Obj &spec) {
         json[field] = spec[field];
     if (spec.contains("endless")) {
         json["endless"] = spec["endless"];
-        json["schemaVersion"] = 18;
+        json["schemaVersion"] = qMax(18, json["schemaVersion"].toInt());
     } else
         json.remove("endless");
     Arr entries;
     for (int i = 0; i < steps.size(); i++) {
         auto move = moves.at(i).toObject();
+        if (move.contains("ramp"))
+            json["schemaVersion"] = 19;
         move["scene"] = steps[i].scene;
         move.remove("seamStops");
         entries.append(move);
