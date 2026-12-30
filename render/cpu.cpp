@@ -184,6 +184,36 @@ void Renderer::drawAsset(QPainter &p, QString file, bool fit) {
     // Oversized JPEGs decode only a scaled view or an aligned, visible source region.
     if (!pyramids.contains(key)) {
         auto original = assetSize(file);
+        // For downscaled previews let the JPEG decoder reduce the source before
+        // building tiles. Full resolution and rotated JPEGs retain the normal path.
+        if (draftJpeg && jpeg(file) && (original.width() > 2048 || original.height() > 2048) &&
+            qint64(original.width()) * original.height() <= 32000000) {
+            auto tr = p.transform();
+            auto dst = destination(original);
+            double ratio = qMax(dst.width() * std::hypot(tr.m11(), tr.m12()) / original.width(),
+                                dst.height() * std::hypot(tr.m21(), tr.m22()) / original.height());
+            if (tr.isAffine() && ratio <= .5) {
+                QImageReader reader(file, "jpeg");
+                reader.setAutoDetectImageFormat(false);
+                if (reader.transformation() == QImageIOHandler::TransformationNone) {
+                    int scale = ratio <= .125 ? 8 : ratio <= .25 ? 4 : 2;
+                    QString id = key + "/draft/" + QString::number(scale);
+                    if (auto hit = cache.object(id))
+                        p.drawImage(dst, *hit);
+                    else {
+                        reader.setScaledSize({(original.width() + scale - 1) / scale,
+                                              (original.height() + scale - 1) / scale});
+                        auto proxy = reader.read();
+                        check(!proxy.isNull(), "Cannot read JPEG preview");
+                        if (proxy.colorSpace().isValid())
+                            proxy.convertToColorSpace(QColorSpace::SRgb);
+                        p.drawImage(dst, proxy);
+                        cache.insert(id, new QImage(proxy), int(proxy.sizeInBytes() / 1024 + 1));
+                    }
+                    return;
+                }
+            }
+        }
         if (regional(file, original)) {
             auto dst = destination(original);
             auto tr = p.transform();
@@ -453,13 +483,13 @@ static QRgb mix(QRgb a, QRgb b, double t) {
     auto channel = [&](int x, int y) { return encoded(linear(x) * (1 - t) + linear(y) * t); };
     return qRgb(channel(qRed(a), qRed(b)), channel(qGreen(a), qGreen(b)), channel(qBlue(a), qBlue(b)));
 }
-static void titles(QImage &img, const Project &p, int frame) {
-    for (const auto &c : p.captions) {
+void paintCaptions(QPainter &painter, QSize img, const QList<Caption> &captions, int fps, int frame) {
+    for (const auto &c : captions) {
         if (frame < c.first || frame >= c.last)
             continue;
         check(qobject_cast<QGuiApplication *>(QCoreApplication::instance()),
               "Caption rendering requires Qt Gui");
-        QPainter painter(&img);
+        painter.save();
         painter.setRenderHint(QPainter::TextAntialiasing);
         static const QString family = [] {
             int id = QFontDatabase::addApplicationFont(QCoreApplication::applicationDirPath() +
@@ -489,7 +519,7 @@ static void titles(QImage &img, const Project &p, int frame) {
         double margin = font.pixelSize() * .32;
         if (c.effect != "Static") {
             // Frame-relative envelopes keep even one-frame captions visible.
-            const double span = qMin(p.fps * .4, (c.last - c.first) * .5);
+            const double span = qMin(fps * .4, (c.last - c.first) * .5);
             auto ease = [&](double age) {
                 double t = qMin(1., age / span);
                 return t * t * (3 - 2 * t);
@@ -514,6 +544,7 @@ static void titles(QImage &img, const Project &p, int frame) {
                                 margin);
         painter.setPen(Qt::white);
         painter.drawText(rect.adjusted(-1, -1, 1, 1), flags, c.text);
+        painter.restore();
     }
 }
 QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize size) {
@@ -579,19 +610,40 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
                 for (auto &v : stops)
                     v *= 1 - u * u * (3 - 2 * u);
         }
-        if (scene.exposure || scene.warmth || stops != std::array<double, 3>{}) {
+        if (scene.exposure || scene.warmth || scene.gamma != 1 || scene.saturation != 1 ||
+            scene.contrast != 1 || stops != std::array<double, 3>{}) {
             const double red = std::exp2(scene.exposure + stops[0]) * (1 + scene.warmth * .35);
             const double green = std::exp2(scene.exposure + stops[1]);
             const double blue = std::exp2(scene.exposure + stops[2]) * (1 - scene.warmth * .35);
+            // Tabulate exposure in linear light and tone controls in display space.
+            auto table = [&](double gain) {
+                std::array<int, 256> lut;
+                for (int v = 0; v < 256; ++v) {
+                    double x = encoded(linear(v) * gain) / 255.;
+                    x = qBound(0., (x - .5) * scene.contrast + .5, 1.);
+                    lut[v] = qRound(255 * std::pow(x, 1. / scene.gamma));
+                }
+                return lut;
+            };
+            auto reds = table(red), greens = table(green), blues = table(blue);
             for (int y = region.top(); y <= region.bottom(); ++y) {
                 auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
-                for (int x = region.left(); x <= region.right(); ++x)
-                    if (clip.contains(QPointF(x + .5, y + .5))) {
-                        auto c = line[x];
-                        line[x] =
-                            qRgb(encoded(linear(qRed(c)) * red), encoded(linear(qGreen(c)) * green),
-                                 encoded(linear(qBlue(c)) * blue));
+                for (int x = region.left(); x <= region.right(); ++x) {
+                    if (depth && !clip.contains(QPointF(x + .5, y + .5)))
+                        continue;
+                    QRgb c = line[x];
+                    int rv = reds[qRed(c)], gv = greens[qGreen(c)], bv = blues[qBlue(c)];
+                    if (scene.saturation != 1) {
+                        double luma = .2126 * rv + .7152 * gv + .0722 * bv;
+                        auto adjust = [&](int channel) {
+                            return qBound(0, qRound(luma + (channel - luma) * scene.saturation), 255);
+                        };
+                        rv = adjust(rv);
+                        gv = adjust(gv);
+                        bv = adjust(bv);
                     }
+                    line[x] = qRgb(rv, gv, bv);
+                }
             }
         }
         if ((i + 1 == steps.size() && r.mode != "Loop") || (depth && s.transition == "Dissolve"))
@@ -654,7 +706,10 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
             }
         }
     }
-    titles(out, pr, qMin(pr.count() - 1, int(frame)));
+    if (!pr.captions.empty()) {
+        QPainter painter(&out);
+        paintCaptions(painter, size, pr.captions, pr.fps, qMin(pr.count() - 1, int(frame)));
+    }
     out.setColorSpace(QColorSpace::SRgb);
     return out;
 }

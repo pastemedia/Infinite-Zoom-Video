@@ -63,3 +63,11 @@ Caption effect defaults to Static. Fade, Rise, Pop and Reveal trigger schema 4 s
 The graph plots camera-key offsets against normalized move progress. Its cubic control points reproduce the renderer's smoothstep interpolation. Preview locates the corresponding project frame using the compiled route, including holds and direction. Presets expand to ordinary editable keys and blend settings.
 
 An .ozt JSON document has omegaTemplate set to 1, width, height, fps, seconds, mode, moves and captions. Each move uses the project step representation without a scene reference or seam gains. Applying a template assigns scene IDs by position from the destination route and validates all routes with the proposed global settings. It never resolves paths supplied by the template.
+
+## Scene grading and frame output
+
+A non-neutral scene stores a grade object in schema 5. Required numeric fields are contrast and saturation (0–2) and gamma (0.25–4). All neutral values are 1. The renderer builds channel tables for linear exposure, warmth, seam gain, sRGB encoding, contrast around 0.5 and inverse gamma. Saturation interpolates from Rec. 709 luma. Grading precedes the active transition and excludes captions. Route templates preserve the destination scene grades.
+
+The timeline caches artwork without titles. The canvas and exporter call the same caption painter with the displayed frame index. Draft JPEGs use separate revision and reduction keys in the raster cache. Only unrotated EXIF orientation and affine views at half scale or below qualify. The full preview and export bypass draft entries.
+
+One asynchronous PNG writer receives a finished image by value. The main thread joins it before dispatching the next image, recording a pause, or encoding video. Only the main thread updates the manifest. Movie intermediates favor quicker lossless compression and may consume more disk space.

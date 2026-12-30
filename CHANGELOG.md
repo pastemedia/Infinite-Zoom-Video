@@ -1,3 +1,9 @@
+# 1.9.0 • Color and playback
+
+- Add scene contrast, saturation, gamma and undoable color reset. Keep legacy formats until the first non-neutral grade.
+- Composite animated captions on the preview canvas with OpenGL or CPU drawing. Use reduced JPEG decoding for eligible draft frames.
+- Tabulate tone adjustments and overlap one lossless PNG write with rendering. Use fast compression for intermediate movie frames. Restart older export jobs.
+
 # 1.8.1 • Caption rendering
 
 - Bundle DejaVu Sans Bold for offline caption rendering on machines with bitmap default fonts. Rebuild cached frames on first export.

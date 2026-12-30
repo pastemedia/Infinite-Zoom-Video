@@ -3,6 +3,7 @@
 #include "core/studio.h"
 #include "exportprofile.h"
 #include <csignal>
+#include <exception>
 namespace oz {
 static volatile std::sig_atomic_t stopped = 0;
 static void interrupt(int) {
@@ -291,7 +292,7 @@ int cli(QStringList args) {
         Obj identity{{"project", p.json()},
                      {"hashes", hashes},
                      {"preset", preset},
-                     {"renderer", QString("4-") + qVersion()}};
+                     {"renderer", QString("5-") + qVersion()}};
         QByteArray key =
             QCryptographicHash::hash(QJsonDocument(identity).toJson(), QCryptographicHash::Sha256)
                 .toHex();
@@ -312,39 +313,68 @@ int cli(QStringList args) {
         QElapsedTimer timer;
         timer.start();
         auto filename = [&](int n) { return job + QString("/%1.png").arg(n, 6, 10, QChar('0')); };
+        // Bound the pipeline to one outstanding PNG. Only committed images can
+        // enter checkpoints, and the writer never accesses the renderer or manifest.
+        QString hash;
+        std::exception_ptr writeError;
+        QSemaphore finished;
+        QThreadPool writer;
+        writer.setMaxThreadCount(1);
+        int writing = -1;
+        auto finishWrite = [&] {
+            if (writing < 0)
+                return;
+            status = 6;
+            finished.acquire();
+            if (writeError)
+                std::rethrow_exception(writeError);
+            if (writing < done.size())
+                done[writing] = hash;
+            else
+                done.append(hash);
+            if ((writing + 1) % 60 == 0 || writing == p.count() - 1)
+                checkpoint();
+            if (writing % 5 == 0 || writing == p.count() - 1)
+                info({{"frame", writing + 1}, {"total", p.count()}, {"elapsedMs", timer.elapsed()}});
+            writing = -1;
+        };
         for (int n = 0; n < p.count(); n++) {
-            if (stopped || signalFile() == "cancel") {
+            auto signal = signalFile();
+            if (stopped || signal == "cancel" || signal == "pause") {
+                finishWrite();
                 checkpoint();
-                cancelled();
-            }
-            if (signalFile() == "pause") {
-                checkpoint();
-                info({{"stage", "paused"}, {"completed", n}});
-                while (signalFile() == "pause" && !stopped)
-                    QThread::msleep(100);
+                if (signal == "pause" && !stopped) {
+                    info({{"stage", "paused"}, {"completed", n}});
+                    while (signalFile() == "pause" && !stopped)
+                        QThread::msleep(100);
+                }
                 cancelled();
             }
             QString file = filename(n);
             if (n < done.size() && !QFileInfo(file).isSymLink() && QFile::exists(file) &&
                 digest(file) == done.at(n).toString())
                 continue;
-            check(QStorageInfo(job).bytesAvailable() > qint64(size.width()) * size.height() * 5,
-                  "Scratch disk full");
             status = 7;
             auto img = renderer.frame(p, route, n, size);
+            finishWrite();
+            check(QStorageInfo(job).bytesAvailable() > qint64(size.width()) * size.height() * 5,
+                  "Scratch disk full");
             status = 6;
-            QSaveFile f(file);
-            check(f.open(QIODevice::WriteOnly) && img.save(&f, "PNG", 10) && f.commit(),
-                  "Frame write failed");
-            if (n < done.size())
-                done[n] = digest(file);
-            else
-                done.append(digest(file));
-            if ((n + 1) % 60 == 0 || n == p.count() - 1)
-                checkpoint();
-            if (n % 5 == 0 || n == p.count() - 1)
-                info({{"frame", n + 1}, {"total", p.count()}, {"elapsedMs", timer.elapsed()}});
+            writing = n;
+            writer.start([img, file, png, &hash, &writeError, &finished] {
+                try {
+                    QSaveFile f(file);
+                    check(f.open(QIODevice::WriteOnly) && img.save(&f, "PNG", png ? 10 : 90) &&
+                              f.commit(),
+                          "Frame write failed");
+                    hash = digest(file);
+                } catch (...) {
+                    writeError = std::current_exception();
+                }
+                finished.release();
+            });
         }
+        finishWrite();
         cancelled();
         int source = 0;
         if (!p.audio.file.isEmpty())

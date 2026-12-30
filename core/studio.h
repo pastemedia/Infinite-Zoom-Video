@@ -23,6 +23,7 @@ struct Scene {
     bool fit = false;
     double exposure = 0, warmth = 0;
     QStringList overlays;
+    double contrast = 1, saturation = 1, gamma = 1;
 };
 struct CameraKey {
     double at = 0, dx = 0, dy = 0, stops = 0, angle = 0;
@@ -101,6 +102,7 @@ WaveFormat waveFormat(QIODevice &);
 void validateAudio(QString);
 void bundle(Project, QString);
 void unpack(QString, QString);
+void paintCaptions(QPainter &, QSize, const QList<Caption> &, int fps, int frame);
 class Renderer {
     struct Pyramid {
         QString path;
@@ -116,6 +118,7 @@ class Renderer {
     void drawAsset(QPainter &, QString, bool);
 
   public:
+    bool draftJpeg = false;
     QImage frame(const Project &, const Route &, double, QSize);
     QImage thumb(QString, QSize);
 };

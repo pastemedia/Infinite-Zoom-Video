@@ -19,17 +19,20 @@ Obj Project::json(QString root) const {
     auto ref = [&](QString f) { return root.isEmpty() ? f : QDir(root).relativeFilePath(f); };
     Arr a;
     Obj rs;
+    bool graded = false;
     for (auto &s : scenes) {
         Arr layers;
         for (auto &l : s.overlays)
             layers.append(ref(l));
-        a.append(Obj{{"id", s.id},
-                     {"uri", ref(s.file)},
-                     {"sha256", s.hash},
-                     {"fit", s.fit},
-                     {"exposure", s.exposure},
-                     {"warmth", s.warmth},
-                     {"overlays", layers}});
+        Obj item{{"id", s.id},        {"uri", ref(s.file)},     {"sha256", s.hash},
+                 {"fit", s.fit},      {"exposure", s.exposure}, {"warmth", s.warmth},
+                 {"overlays", layers}};
+        if (s.contrast != 1 || s.saturation != 1 || s.gamma != 1) {
+            graded = true;
+            item["grade"] =
+                Obj{{"contrast", s.contrast}, {"saturation", s.saturation}, {"gamma", s.gamma}};
+        }
+        a.append(item);
     }
     bool extended = false;
     for (auto i = routes.begin(); i != routes.end(); ++i) {
@@ -84,7 +87,8 @@ Obj Project::json(QString root) const {
     if (!audio.file.isEmpty())
         sound = {{"uri", ref(audio.file)}, {"sha256", audio.hash}, {"trim", audio.trim},
                  {"delay", audio.delay},   {"gain", audio.gain},   {"fade", audio.fade}};
-    return {{"schemaVersion", animated   ? 4
+    return {{"schemaVersion", graded     ? 5
+                              : animated ? 4
                               : extended ? 3
                                          : 2},
             {"captions", titles},
@@ -119,7 +123,9 @@ void Project::validate() const {
               "Invalid WAV timing or gain");
     for (auto &s : scenes)
         check(!s.id.isEmpty() && !s.file.isEmpty() && s.overlays.size() <= 8 &&
-                  std::abs(s.exposure) <= 4 && std::abs(s.warmth) <= 1,
+                  std::abs(s.exposure) <= 4 && std::abs(s.warmth) <= 1 && s.contrast >= 0 &&
+                  s.contrast <= 2 && s.saturation >= 0 && s.saturation <= 2 && s.gamma >= .25 &&
+                  s.gamma <= 4,
               "Invalid scene");
     for (auto &list : routes) {
         check(!list.empty() && list.size() <= 4096, "Route needs 1–4096 scenes");
@@ -173,7 +179,7 @@ Project Project::read(QString path) {
 }
 Project Project::parse(const Obj &o, QDir d) {
     int schema = o["schemaVersion"].toInt();
-    check(schema >= 1 && schema <= 4, "Unsupported project format");
+    check(schema >= 1 && schema <= 5, "Unsupported project format");
     check(o["scenes"].isArray() && o["routes"].isObject(), "Expected scenes and routes");
     if (schema >= 2)
         check(o["captions"].isArray() && o["audio"].isObject(), "Malformed project tracks");
@@ -214,6 +220,13 @@ Project Project::parse(const Obj &o, QDir d) {
         s.fit = v["fit"].toBool();
         s.exposure = v["exposure"].toDouble();
         s.warmth = v["warmth"].toDouble();
+        if (v.contains("grade")) {
+            check(schema >= 5 && v["grade"].isObject(), "Invalid grade format");
+            auto grade = v["grade"].toObject();
+            s.contrast = grade["contrast"].toDouble(-1);
+            s.saturation = grade["saturation"].toDouble(-1);
+            s.gamma = grade["gamma"].toDouble(-1);
+        }
         for (auto layer : v["overlays"].toArray())
             s.overlays << QDir::cleanPath(d.absoluteFilePath(layer.toString()));
         p.scenes[s.id] = s;
@@ -313,7 +326,7 @@ Project applyTemplate(const Project &source, const Obj &spec) {
     check(!steps.empty() && steps.size() == moves.size(),
           QString("This template needs %1 ordered scenes.").arg(moves.size()));
     Obj json = source.json();
-    json["schemaVersion"] = 4;
+    json["schemaVersion"] = qMax(4, json.value("schemaVersion").toInt());
     for (auto field : {"width", "height", "fps", "seconds", "mode", "captions"})
         json[field] = spec[field];
     Arr entries;

@@ -59,6 +59,8 @@ class GLPreview final : public QOpenGLWidget {
 class Canvas : public QWidget {
   public:
     QImage image;
+    QList<Caption> captions;
+    int captionFrame = 0, captionRate = 30;
     QSize aspect{16, 9};
     Step portal, original;
     bool editing = false, resizeMode = false;
@@ -192,6 +194,14 @@ class Canvas : public QWidget {
             return;
         }
         p.drawImage(a, image);
+        if (!captions.empty() && !a.isEmpty()) {
+            p.save();
+            p.setClipRect(a);
+            p.translate(a.topLeft());
+            p.scale(a.width() / image.width(), a.height() / image.height());
+            paintCaptions(p, image.size(), captions, captionRate, captionFrame);
+            p.restore();
+        }
         if (safe) {
             p.setPen(QPen(QColor(255, 255, 255, 170), 1, Qt::DashLine));
             p.drawRect(
@@ -697,7 +707,10 @@ class Editor : public QMainWindow {
                                                      {"Time weight", s.weight},
                                                      {"Hold", s.hold},
                                                      {"Exposure", scene().exposure},
-                                                     {"Warmth", scene().warmth}}
+                                                     {"Warmth", scene().warmth},
+                                                     {"Contrast", scene().contrast},
+                                                     {"Saturation", scene().saturation},
+                                                     {"Gamma", scene().gamma}}
                                    .asKeyValueRange())
                 fields[k]->setValue(v);
         } else
@@ -787,6 +800,9 @@ class Editor : public QMainWindow {
                                      .arg(hits));
         } else
             qualityInfo->clear();
+        canvas->captions = project.captions;
+        canvas->captionFrame = frame;
+        canvas->captionRate = project.fps;
         canvas->image = image;
         canvas->redraw();
         if (cached)
@@ -839,6 +855,8 @@ class Editor : public QMainWindow {
                 step.hold = 0;
             frame = 0;
         }
+        // Keep artwork and animated text separate for native OpenGL compositing.
+        p.captions.clear();
         rendering = true;
         previewPool.start(
             [this, p, size, frame, ahead, editing = edit, ticket = version, revision = epoch] {
@@ -849,7 +867,7 @@ class Editor : public QMainWindow {
                 try {
                     if (!editing)
                         item = FrameCache::dependencies(p, frame);
-                    item.image = ImagePipe::frame(p, frame, size);
+                    item.image = ImagePipe::frame(p, frame, size, size != QSize(p.w, p.h));
                     if (!item.current())
                         item.image = {};
                 } catch (const std::exception &e) {
@@ -1615,7 +1633,13 @@ class Editor : public QMainWindow {
             if (!canvas->surface)
                 return false;
             auto pixels = canvas->surface->grabFramebuffer();
-            if (pixels.isNull() ||
+            auto oldCaptions = canvas->captions;
+            canvas->captions = {{0, 100, "GL caption", .08, .5, "Static"}};
+            canvas->surface->repaint();
+            auto withText = canvas->surface->grabFramebuffer();
+            canvas->captions = oldCaptions;
+            canvas->redraw();
+            if (withText.isNull() || withText == pixels || pixels.isNull() ||
                 pixels.pixelColor(pixels.width() / 2, pixels.height() / 2) == pixels.pixelColor(0, 0))
                 return false;
         }
@@ -2170,7 +2194,20 @@ class Editor : public QMainWindow {
         form->addRow(heading("ARTWORK"));
         field("Exposure", -4, 4, [&](double v) { scene().exposure = v; });
         field("Warmth", -1, 1, [&](double v) { scene().warmth = v; });
+        field("Contrast", 0, 2, [&](double v) { scene().contrast = v; });
+        field("Saturation", 0, 2, [&](double v) { scene().saturation = v; });
+        field("Gamma", .25, 4, [&](double v) { scene().gamma = v; });
+        for (auto name : {"Exposure", "Warmth", "Contrast", "Saturation", "Gamma"})
+            fields[name]->setSingleStep(.05);
         auto layers = new QVBoxLayout;
+        button(layers, "Reset color", [&] {
+            if (row() >= 0)
+                change([&] {
+                    auto &s = scene();
+                    s.exposure = s.warmth = 0;
+                    s.contrast = s.saturation = s.gamma = 1;
+                });
+        });
         form->addRow(layers);
         button(layers, "Toggle fit / crop", [&] {
             if (row() >= 0)

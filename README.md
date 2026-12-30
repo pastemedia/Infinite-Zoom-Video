@@ -4,9 +4,9 @@ Native C++20 / Qt 6 development build. Create a finite camera journey through ne
 
 ## Install on Windows x64
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.8.1-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.8.1-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-1.9.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-1.9.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and five demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-1.8.1-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-1.9.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Try the editor
 
@@ -21,6 +21,12 @@ Launch `omegazoom` in the repository root or pass a project directory as the fir
 7. **Ctrl+E** starts a separate worker. Use a fresh output filename for MP4 or WebM or a fresh directory name for PNG. Leave the scratch folder beside the output while exporting. Cancel preserves committed checkpoints. Reselect the same destination to resume a matching job.
 
 Other shortcuts include Ctrl+N, Ctrl+O, Ctrl+I, Ctrl+Shift+S, Ctrl+Z, Ctrl+Shift+Z and Delete. The right inspector scrolls.
+
+## Scene color
+
+Select a scene and scroll to **Artwork**. Try **Contrast** at 1.10 for stronger separation, **Gamma** at 1.15 to lift midtones, or **Saturation** at 0 for monochrome. All three default to 1. **Reset color** also resets exposure and warmth. Undo restores the previous settings. Grades apply to the artwork and its overlays everywhere the scene is shared. Captions stay independent.
+
+Non-default contrast, gamma or saturation requires version 1.9 or later. The first upgrade saves the previous manifest in a versioned backup. Finish or restart exports from earlier versions before switching releases.
 
 ## Motion, captions and templates
 
@@ -48,7 +54,9 @@ Choose **Journey → Batch export** (Ctrl+Shift+E), check the desired profiles a
 
 Press **Space** to play. The composition header shows displayed frames per second, skipped frames and cache hits for this playback. **Auto** adjusts resolution against the project frame rate. Use a fixed proxy for a stable preview size or **Full** to inspect the project pixels. During playback the worker prepares up to two upcoming frames when it has time. Returning to a recent frame can reuse a cached image.
 
-Choose **View → OpenGL preview** to draw the composition, scale the image and display editing guides through OpenGL. Qt uses the available graphics driver, which can be software on remote desktops. If context creation fails the editor continues on CPU. Leave this session-only option off if your driver is unreliable. Composition inside the worker and all exports remain CPU-based.
+For large upright JPEGs up to 32 MP, reduced previews can load a smaller image directly from the JPEG decoder. Choose **Full** to check fine detail. Export uses the original artwork.
+
+Choose **View → OpenGL preview** to draw the composition, scale the image, composite animated captions and display editing guides through OpenGL. Qt uses the available graphics driver, which can be software on remote desktops. If context creation fails the editor continues on CPU. Leave this session-only option off if your driver is unreliable. Composition inside the worker and all exports remain CPU-based.
 
 **View → Clear preview frames** drops the timeline cache. This cache holds up to 96 MiB of image data in addition to decoded assets. Project edits and quality changes invalidate it. Source checks use file size and modification time. Restart the editor if you replaced artwork while preserving both.
 

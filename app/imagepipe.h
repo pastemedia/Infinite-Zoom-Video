@@ -46,6 +46,7 @@ inline int serveImages() {
                 check(!size.isEmpty() && size.width() <= 3840 && size.height() <= 3840 &&
                           qint64(size.width()) * size.height() <= 8294400,
                       "Invalid preview size");
+                renderer.draftJpeg = o["draft"].toBool();
                 image = renderer.frame(p, Route(p), o["frame"].toInt(), size);
             }
             check(!image.isNull(), "Image unavailable");
@@ -120,10 +121,11 @@ class ImagePipe {
     static ImageResult thumb(QString file, bool hash = false) {
         return local().query({{"file", file}, {"hash", hash}}, {104, 64});
     }
-    static QImage frame(const Project &project, int n, QSize size) {
+    static QImage frame(const Project &project, int n, QSize size, bool draft = false) {
         return local()
             .query({{"project", project.json()},
                     {"frame", n},
+                    {"draft", draft},
                     {"width", size.width()},
                     {"height", size.height()}},
                    size)

@@ -283,6 +283,21 @@ static void templateTests(const QTemporaryDir &d) {
     auto bad = p.json();
     bad["schemaVersion"] = 3;
     fails([&] { Project::parse(bad, QDir::current()); });
+    auto graded = p;
+    auto &scene = graded.scenes[graded.steps()[0].scene];
+    scene.saturation = 0;
+    scene.gamma = 1.4;
+    scene.contrast = 1.2;
+    graded.save(dir);
+    check(graded.json()["schemaVersion"].toInt() == 5 && Project::read(dir).json() == graded.json() &&
+              QFile::exists(dir + "/project.json.v4.bak"),
+          "Color upgrade");
+    auto wrong = graded.json();
+    wrong["schemaVersion"] = 4;
+    fails([&] { Project::parse(wrong, QDir::current()); });
+    check(applyTemplate(graded, makeTemplate(p)).scenes.value(scene.id).gamma == 1.4, "Preserve grade");
+    scene.gamma = 0;
+    fails([&] { graded.validate(); });
     auto spec = makeTemplate(p);
     auto bytes = QJsonDocument(spec).toJson();
     check(!bytes.contains(".svg") && !bytes.contains("seamStops") && !bytes.contains("scene") &&
@@ -417,6 +432,9 @@ int main(int argc, char **argv) {
         p.scenes[raster.id] = raster;
         p.steps()[0].scene = raster.id;
         check(renderer.frame(p, Route(p), 0, {320, 180}).pixelColor(1, 1) == Qt::red, "raster");
+        p.scenes[raster.id].saturation = 0;
+        auto gray = renderer.frame(p, Route(p), 0, {320, 180}).pixelColor(1, 1);
+        check(gray.red() == 54 && gray.green() == 54 && gray.blue() == 54, "Rec.709 desaturation");
         QImage large(3072, 1728, QImage::Format_RGB32);
         large.fill(QColor("#76b5d8"));
         auto big = d.filePath("big.png");
@@ -428,6 +446,18 @@ int main(int argc, char **argv) {
         for (int y = 0; y < scaled.height(); y++)
             for (int x = 0; x < scaled.width(); x++)
                 check(scaled.pixel(x, y) == large.pixel(0, 0), "tile seam");
+        QString jpg = d.filePath("draft.jpg");
+        check(large.save(jpg, "JPEG", 95), "JPEG preview fixture");
+        auto photo = importAsset(jpg);
+        p.scenes[photo.id] = photo;
+        p.steps()[0].scene = photo.id;
+        renderer.draftJpeg = true;
+        auto draft = renderer.frame(p, Route(p), 0, {640, 360});
+        check(draft.pixelColor(0, 0).blue() > 210 &&
+                  draft == renderer.frame(p, Route(p), 0, {640, 360}),
+              "Draft JPEG reuse");
+        renderer.draftJpeg = false;
+        check(delta(draft, renderer.frame(p, Route(p), 0, {640, 360})) < 2, "Draft and full JPEG");
         QImage poster(8100, 4100, QImage::Format_RGB32);
         poster.fill(QColor("#205da6"));
         QString huge = d.filePath("poster.jpg");

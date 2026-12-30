@@ -26,3 +26,9 @@ No measurements yet establish peak RAM, 4 GB compatibility, sustained interactiv
 - The Windows Installer repair test restored a missing executable. Uninstall removed the app and shortcut and preserved the separate user project.
 - A separate Wine 10 check on Linux verified install, hashes, offscreen Qt UI and WebM export. Its default Windows display driver does not implement the WcsCreateIccProfile call used by Qt. Use real Windows for normal interactive use.
 - No test required a network service at application runtime. The GitHub runner itself had network connectivity. Fully disconnected retail Windows desktop testing remains outstanding.
+
+## 1.9.0 color and output comparison
+
+On the Linux cloud host, the release worker exported a two-second copy of Window at 1920 × 1080 and 30 fps with exposure 0.7 and warmth 0.2 on the Window scene. The last progress message for png-sequence reported 18,884 ms for 1.8.1 and 7,315 ms for 1.9.0. All 60 PNG files were byte-identical. The manifest differs because the renderer version changed. This single pair of runs measures rendering and PNG writing on this fixture. It excludes video encoding and does not predict speeds on other machines.
+
+The OpenGL preview test passed on a virtual X display using software Mesa. The test verifies caption compositing in the framebuffer and does not establish hardware acceleration performance.
