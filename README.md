@@ -2,7 +2,11 @@
 
 Native C++20 / Qt 6 development build. Create an endless loop or a one-way camera journey through nested artwork, preview the result and render offline. This repository contains the editor, command-line worker, tests, original examples, Windows CI configuration and Windows installer source. It is pre-release software. See [verification](BENCHMARKS.md) and [remaining release work](ROADMAP.md).
 
-## Install on Windows x64
+## Windows x64
+
+The 6.0.1 maintenance build includes faster aperture blur and polygon feathering, more precise motion blur cache checks and safer project history. See the [audit and measurements](docs/AUDIT-6.0.1.md).
+
+### Published 6.0.0 installer
 
 **Windows users** Install 6.0.0 directly over 2.8.0 if the earlier editor failed to launch.
 
@@ -287,7 +291,9 @@ The CLI emits JSON lines on stdout and errors on stderr. Exit codes are 0 succes
 
 ## Projects and recovery
 
-The project folder stores version 2 JSON and a previous-save backup. Saving over a version 1 project also keeps a .v1.bak file. Relative source references resolve from the JSON file's directory. External files stay in place. Autosaves run every minute while dirty, retaining ten. A saved project offers a newer recovery snapshot on reopen. Before first save, recovery files are under the application's local data folder in a project-specific autosave directory. Open an autosave JSON manually and use Save as. For manual recovery of project.json.bak, copy it over a damaged project.json after preserving both files.
+Omega keeps the project in project.json, including relative references to the artwork. Save As writes an editable folder. Use a portable package to move the original media. Saving over a project keeps project.json.bak and a separate backup when the schema changes.
+
+The editor checks for unsaved edits every 20 seconds. In 6.0.1, automatic snapshots and pre-save versions share a rolling limit of 30 Omega files. Repeated unchanged snapshots can reuse the last file. Legacy timestamped files stay readable outside the rolling limit. Project history lists both kinds of version. Recover latest snapshot opens an autosave as a copy. Before the first save, snapshots live under the application’s local data folder. Preserve both project.json and its backup before any manual recovery.
 
 A job stores a snapshot, hashes and a checksum per committed PNG. A checkpoint commits every 60 frames and at the end. A video becomes visible at the destination after FFprobe checks and first/last seek tests. If settings, sources or the renderer change, start a new destination. Keep backups and use trusted local projects. Preview frames and thumbnails use separate worker processes. These processes have the same file permissions as the editor.
 

@@ -27,7 +27,11 @@ class FrameCache {
     };
     static Entry dependencies(const Project &project, int frame) {
         Entry result;
+        QSet<QString> seen;
         auto remember = [&](const QString &path) {
+            if (seen.contains(path))
+                return;
+            seen.insert(path);
             QFileInfo file(path);
             result.sources.append(Source{path, file.isFile() ? file.size() : -1,
                                          file.lastModified().toMSecsSinceEpoch()});
@@ -35,31 +39,40 @@ class FrameCache {
         for (const auto &v : project.clips)
             if (v.active(frame))
                 remember(v.file);
-        if (!project.secondRoute.isEmpty()) {
+        auto artwork = [&](const Scene &scene) {
+            remember(scene.file);
+            for (const auto &path : scene.overlays)
+                remember(path);
+        };
+        auto visit = [&](const Route &route) {
+            // Include both sides of a scene boundary during the shutter interval.
+            QSet<int> starts;
+            int samples = project.shutter ? 4 : 1;
+            for (int i = 0; i < samples; i++) {
+                double time = frame + ((i + .5) / samples - .5) * project.shutter / 360.;
+                if (time < 0 && route.mode == "Loop")
+                    time += project.count();
+                int start = route.at(qMax(0., time)).index;
+                if (starts.contains(start))
+                    continue;
+                starts.insert(start);
+                for (int depth = 0; depth < route.steps.size(); depth++) {
+                    int index = (start + depth) % route.steps.size();
+                    const auto &step = route.steps.at(index);
+                    artwork(project.scenes.constFind(step.scene).value());
+                    for (const auto &port : step.portals)
+                        artwork(project.scenes.constFind(port.scene).value());
+                    if ((index + 1 == route.steps.size() && route.mode != "Loop") ||
+                        (depth && step.transition == "Dissolve"))
+                        break;
+                }
+            }
+        };
+        visit(Route(project));
+        if (!project.secondRoute.isEmpty() && project.secondRoute != project.active) {
             auto other = project;
             other.active = project.secondRoute;
-            other.secondRoute.clear();
-            result.sources += dependencies(other, frame).sources;
-        }
-        Route route(project);
-        int start = route.at(frame).index;
-        for (int depth = 0; depth < route.steps.size(); depth++) {
-            int index = (start + depth) % route.steps.size();
-            const Step &step = route.steps.at(index);
-            const auto &scene = project.scenes.constFind(step.scene).value();
-            for (auto &port : step.portals) {
-                auto &other = project.scenes.constFind(port.scene).value();
-                remember(other.file);
-                for (auto &file : other.overlays)
-                    remember(file);
-            }
-            remember(scene.file);
-            for (const auto &file : scene.overlays)
-                remember(file);
-            if ((depth > 0 && index == start) ||
-                (index + 1 == route.steps.size() && route.mode != "Loop") ||
-                (depth && step.transition == "Dissolve"))
-                break;
+            visit(Route(other));
         }
         return result;
     }

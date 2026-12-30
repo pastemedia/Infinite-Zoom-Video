@@ -2,6 +2,7 @@
 #include "controls.h"
 #include "core/automation.h"
 #include "core/recipe.h"
+#include "core/history.h"
 #include "core/studio.h"
 #include "exportprofile.h"
 #include "framecache.h"
@@ -1710,7 +1711,7 @@ class Editor : public QMainWindow {
             }
             QString dir = QFileInfo(f).isDir() ? f : QFileInfo(f).absolutePath();
             QDir recovery(dir + "/autosave");
-            auto files = recovery.entryInfoList({"*.json"}, QDir::Files, QDir::Time);
+            auto files = oz::history::list(recovery, true);
             bool recover =
                 !files.empty() &&
                 files.first().lastModified() > QFileInfo(dir + "/project.json").lastModified() &&
@@ -1746,9 +1747,7 @@ class Editor : public QMainWindow {
             if (QFileInfo::exists(dir + "/project.json")) {
                 auto prev = Project::read(dir);
                 QDir hist(dir + "/autosave");
-                check(hist.mkpath("."), "Cannot make version history");
-                writeFile(hist.filePath(QString::number(QDateTime::currentMSecsSinceEpoch()) + ".json"),
-                          QJsonDocument(prev.json(hist.absolutePath())).toJson());
+                oz::history::store(hist, prev, false);
             }
             project.save(dir);
             path = dir;
@@ -1766,7 +1765,7 @@ class Editor : public QMainWindow {
             note("Save the project to start local history.");
             return;
         }
-        auto files = QDir(folder).entryInfoList({"*.json"}, QDir::Files, QDir::Time);
+        auto files = oz::history::list(QDir(folder), last);
         if (files.isEmpty()) {
             note("No saved versions yet.");
             return;
@@ -1776,7 +1775,14 @@ class Editor : public QMainWindow {
             options << f.lastModified().toString("ddd d MMM yyyy    HH:mm:ss.zzz") + "    " +
                            f.completeBaseName();
         int at = 0;
-        if (!last) {
+        if (last) {
+            const QString savedPath = recent.value("lastSnapshotFile").toString();
+            for (int i = 0; i < files.size(); i++)
+                if (files.at(i).absoluteFilePath() == savedPath) {
+                    at = i;
+                    break;
+                }
+        } else {
             auto pick = QInputDialog::getItem(this, "Project history", "Restore a version as an edit",
                                               options, 0, false);
             at = options.indexOf(pick);
@@ -1789,6 +1795,8 @@ class Editor : public QMainWindow {
             if (last && !discard())
                 return;
             if (last) {
+                ++generation;
+                search->clear();
                 path.clear();
                 undo.clear();
                 redo.clear();
@@ -1812,14 +1820,12 @@ class Editor : public QMainWindow {
                     : path) +
                "/autosave");
         try {
-            check(d.mkpath("."), "Cannot create autosave");
-            writeFile(d.filePath(QString::number(QDateTime::currentMSecsSinceEpoch()) + ".json"),
-                      QJsonDocument(project.json(d.absolutePath())).toJson());
-            recent.setValue("lastSnapshot", d.absolutePath());
-            recent.sync();
-            auto files = d.entryList({"*.json"}, QDir::Files, QDir::Name);
-            while (files.size() > 30)
-                QFile::remove(d.filePath(files.takeFirst()));
+            auto latest = oz::history::store(d, project, true);
+            if (recent.value("lastSnapshotFile").toString() != latest) {
+                recent.setValue("lastSnapshot", d.absolutePath());
+                recent.setValue("lastSnapshotFile", latest);
+                recent.sync();
+            }
         } catch (const std::exception &e) {
             note(e.what());
         }

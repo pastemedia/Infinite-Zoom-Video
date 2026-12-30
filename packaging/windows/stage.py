@@ -46,6 +46,8 @@ for plugin in ('platforms/qwindows.dll', 'platforms/qoffscreen.dll', 'imageforma
 print('System imports:', *sorted(system))
 (stage/'qt.conf').write_text('[Paths]\nPrefix=.\nPlugins=.\n')
 shutil.copy2("docs/Handbook.html",stage)
+(stage/"docs").mkdir()
+shutil.copy2("docs/AUDIT-6.0.1.md", stage/"docs")
 shutil.copytree("sdk",stage/"sdk",ignore=shutil.ignore_patterns("__pycache__"))
 shutil.copytree('assets/fonts', stage/'fonts')
 shutil.copytree('examples', stage/'examples', ignore=shutil.ignore_patterns('*.py'))

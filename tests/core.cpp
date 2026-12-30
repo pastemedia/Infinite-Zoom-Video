@@ -1,6 +1,7 @@
 #include "app/framecache.h"
 #include "app/narration.h"
 #include "core/alignment.h"
+#include "core/history.h"
 #include "core/automation.h"
 #include "core/studio.h"
 using namespace oz;
@@ -323,6 +324,18 @@ static void cacheTests(const QTemporaryDir &d) {
     check(cache.lookup(0, image.size()).isNull(), "overlay invalidation");
     cache.clear();
     check(!cache.count(), "clear preview");
+    p.mode = "Forward";
+    auto last = p.steps().last();
+    p.steps().append(last);
+    p.steps()[0].weight = p.steps()[1].weight = 1;
+    p.steps()[0].hold = p.steps()[1].hold = 0;
+    p.shutter = 360;
+    p.scenes[p.steps()[0].scene].overlays.append(d.filePath("previous.svg"));
+    int cut = p.count() / 2;
+    auto sample = FrameCache::dependencies(p, cut);
+    check(sample.sources.size() == 4, "Shutter dependencies must cover adjacent scenes once");
+    writeFile(d.filePath("previous.svg"), "relinked");
+    check(!sample.current(), "Previous scene must invalidate a blurred cut");
 }
 static void creationTests(const QTemporaryDir &d) {
     std::atomic_bool cancel = false;
@@ -668,6 +681,27 @@ int main(int argc, char **argv) {
         p.save(a);
         check(Project::read(a).json() == p.json() && QFile::exists(a + "/project.json.bak"),
               "round trip");
+        {
+            QDir folder(d.filePath("autosave"));
+            check(folder.mkpath("."), "Create history");
+            writeFile(folder.filePath("notes.json"), "personal");
+            auto legacy = folder.filePath("1712345678912.json");
+            writeFile(legacy, QJsonDocument(p.json(folder.absolutePath())).toJson());
+            auto snapshot = p;
+            for (int i = 0; i < 34; i++) {
+                snapshot.seconds = 30 + i;
+                history::store(folder, snapshot, false);
+            }
+            check(history::list(folder).size() == 31 && history::list(folder, true).size() == 1,
+                  "Preserve legacy saves");
+            auto latest = history::store(folder, p, true);
+            check(history::store(folder, p, true) == latest, "Skip duplicate autosave");
+            check(history::list(folder, false, false).size() == 30 &&
+                      Project::read(latest).json() == p.json(),
+                  "Snapshot round trip");
+            check(readFile(folder.filePath("notes.json")) == "personal" && QFile::exists(legacy),
+                  "History must preserve unrelated files");
+        }
         auto z = d.filePath("test.ozmp");
         bundle(p, z);
         unpack(z, d.filePath("copy"));

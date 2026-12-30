@@ -869,7 +869,7 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                         if (alpha == 255)
                             dst[x] = pixel;
                         else if (k < 0 || alpha) {
-                            if (!alpha && !clip.contains(QPointF(x + .5, y + .5)))
+                            if (!alpha && (!depth || !clip.contains(QPointF(x + .5, y + .5))))
                                 continue;
                             dst[x] = mix(k < 0 ? qRgb(16, 20, 26) : dst[x], qUnpremultiply(pixel),
                                          alpha / 255.);
@@ -938,30 +938,56 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
         auto &s = steps[start];
         double softness = qMax(.001, s.feather * size.width() / pr.w * (1 - u));
         auto area = apertureClip.boundingRect().toAlignedRect().intersected(out.rect());
-        auto polygon = apertureClip.toFillPolygon();
+        const bool feather = s.transition == "Feather";
+        const double scale = std::hypot(boundary.m11(), boundary.m12());
+        struct Edge {
+            QPointF a, v;
+            double length2;
+            QRectF bounds;
+        };
+        QList<Edge> edges;
+        if (feather && !s.mask.empty()) {
+            const auto polygon = apertureClip.toFillPolygon();
+            for (int j = 1; j < polygon.size(); ++j) {
+                const auto a = polygon[j - 1], v = polygon[j] - a;
+                double length2 = QPointF::dotProduct(v, v);
+                if (length2 > 0)
+                    edges.append(Edge{a, v, length2,
+                                      QRectF(a, polygon[j])
+                                          .normalized()
+                                          .adjusted(-softness, -softness, softness, softness)});
+            }
+        }
+        QList<Edge> active;
+        active.reserve(edges.size());
         for (int y = area.top(); y <= area.bottom(); y++) {
+            active.clear();
+            for (const auto &edge : std::as_const(edges))
+                if (y + .5 >= edge.bounds.top() && y + .5 <= edge.bounds.bottom())
+                    active.append(edge);
             auto a = reinterpret_cast<const QRgb *>(background.constScanLine(y));
             auto b = reinterpret_cast<QRgb *>(out.scanLine(y));
             for (int x = area.left(); x <= area.right(); x++) {
+                if (a[x] == b[x])
+                    continue;
                 double t = u;
-                if (s.transition == "Feather") {
+                if (feather) {
                     QPointF pt(x + .5, y + .5);
                     auto q = boundary.map(pt);
-                    double d = std::min({q.x(), q.y(), size.width() - q.x(), size.height() - q.y()}) /
-                               std::hypot(boundary.m11(), boundary.m12());
-                    if (!s.mask.empty()) {
-                        for (int j = 1; j < polygon.size(); j++) {
-                            auto v = polygon[j] - polygon[j - 1];
-                            double length2 = QPointF::dotProduct(v, v);
-                            if (!length2)
-                                continue;
-                            auto nearest =
-                                polygon[j - 1] +
-                                v * qBound(0., QPointF::dotProduct(pt - polygon[j - 1], v) / length2,
-                                           1.);
-                            d = qMin(d, QLineF(pt, nearest).length());
-                        }
+                    double d =
+                        std::min({q.x(), q.y(), size.width() - q.x(), size.height() - q.y()}) / scale;
+                    // Edges outside the feather band cannot affect the clamped blend.
+                    for (const auto &edge : std::as_const(active)) {
+                        if (pt.x() < edge.bounds.left() || pt.x() > edge.bounds.right())
+                            continue;
+                        auto nearest =
+                            edge.a +
+                            edge.v *
+                                qBound(0., QPointF::dotProduct(pt - edge.a, edge.v) / edge.length2, 1.);
+                        d = qMin(d, QLineF(pt, nearest).length());
                     }
+                    if (d >= softness)
+                        continue;
                     t = d / softness;
                 }
                 b[x] = mix(a[x], b[x], t);

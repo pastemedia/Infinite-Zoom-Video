@@ -1,5 +1,6 @@
 #pragma once
 #include "core/studio.h"
+#include <vector>
 namespace oz {
 // The same spatial samples are used for every frame so grain-free aperture
 // highlights stay stable while the focus plane moves.
@@ -10,24 +11,49 @@ inline QImage apertureDisk(const QImage &layer, double radius, double squeeze) {
     double rx = radius / shrink * (1 + .45 * squeeze), ry = radius / shrink;
     QImage result(small.size(), QImage::Format_ARGB32_Premultiplied);
     check(!result.isNull(), "Insufficient focus buffer");
+    // Each horizontal chord is a sliding box sum. Keep four independent
+    // integer lanes so clamped borders and truncation match direct sampling.
+    struct Sum {
+        quint64 rb = 0, ag = 0;
+        void add(QRgb c) {
+            rb += quint64(qRed(c)) << 32 | qBlue(c);
+            ag += quint64(qAlpha(c)) << 32 | qGreen(c);
+        }
+        void remove(QRgb c) {
+            rb -= quint64(qRed(c)) << 32 | qBlue(c);
+            ag -= quint64(qAlpha(c)) << 32 | qGreen(c);
+        }
+    };
+    const int width = small.width();
+    QVector<int> spans;
+    unsigned count = 0;
+    for (int j = -int(ry); j <= int(ry); ++j) {
+        int span = int(rx * std::sqrt(qMax(0., 1 - j * j / (ry * ry))));
+        spans.append(span);
+        count += 2 * span + 1;
+    }
+    std::vector<Sum> row(width);
     for (int y = 0; y < small.height(); y++) {
-        auto dest = reinterpret_cast<QRgb *>(result.scanLine(y));
-        for (int x = 0; x < small.width(); x++) {
-            int a = 0, r = 0, g = 0, b = 0, n = 0;
-            for (int j = -int(ry); j <= int(ry); j++) {
-                auto line = reinterpret_cast<const QRgb *>(
-                    small.constScanLine(qBound(0, y + j, small.height() - 1)));
-                int span = int(rx * std::sqrt(qMax(0., 1 - j * j / (ry * ry))));
-                for (int i = -span; i <= span; i++) {
-                    auto v = line[qBound(0, x + i, small.width() - 1)];
-                    r += qRed(v);
-                    g += qGreen(v);
-                    b += qBlue(v);
-                    a += qAlpha(v);
-                    n++;
-                }
+        std::fill(row.begin(), row.end(), Sum{});
+        for (int j = -int(ry); j <= int(ry); j++) {
+            auto line = reinterpret_cast<const QRgb *>(
+                small.constScanLine(qBound(0, y + j, small.height() - 1)));
+            int span = spans.at(j + int(ry));
+            Sum window;
+            for (int i = -span; i <= span; i++)
+                window.add(line[qBound(0, i, width - 1)]);
+            for (int x = 0; x < width; x++) {
+                row[x].rb += window.rb;
+                row[x].ag += window.ag;
+                window.remove(line[qMax(0, x - span)]);
+                window.add(line[qMin(width - 1, x + span + 1)]);
             }
-            dest[x] = qRgba(r / n, g / n, b / n, a / n);
+        }
+        auto dest = reinterpret_cast<QRgb *>(result.scanLine(y));
+        for (int x = 0; x < width; x++) {
+            auto [rb, ag] = row[x];
+            dest[x] = qRgba(quint32(rb >> 32) / count, quint32(ag) / count, quint32(rb) / count,
+                            quint32(ag >> 32) / count);
         }
     }
     return result.scaled(layer.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);

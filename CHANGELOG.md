@@ -1,3 +1,9 @@
+# 6.0.1 • Preview performance and project history
+
+- Reuse overlapping samples in aperture blur and skip distant polygon edges while feathering.
+- Check all shutter samples when invalidating cached frames. Check each source path only once per entry.
+- Limit history cleanup to Omega snapshots and distinguish recovery copies from manual save history. Old timestamped snapshots stay available.
+
 # 6.0.0 • Orbit
 
 - Edit camera and target paths in four synchronized views, use target focus and dolly zoom, and compare all four motion channels.
