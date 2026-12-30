@@ -1,3 +1,9 @@
+# 2.14.1 • Scene search and removal
+
+- Keep the selected scene visible while filtering and refresh matches after reorder and undo.
+- Name the route step and file before removal, default to No and disable removal for empty results.
+- Explain how to begin when Export is clicked in an empty project.
+
 # 2.14.0 • Visual editor
 
 - Start with drag-and-drop artwork import or browse six illustrated demo projects.

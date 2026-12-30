@@ -62,6 +62,7 @@ class GLPreview final : public QOpenGLWidget {
 class Canvas : public QWidget {
   public:
     QImage image;
+    bool noMatch = false;
     int layer = -1;
     QSize media;
     VideoStyle appearance;
@@ -216,7 +217,9 @@ class Canvas : public QWidget {
         auto a = area();
         if (image.isNull()) {
             p.setPen(QColor("#acb9c7"));
-            p.drawText(rect(), Qt::AlignCenter, "Import artwork or open a demo to begin");
+            p.drawText(rect(), Qt::AlignCenter,
+                       noMatch ? "No matching scene. Clear the search to continue."
+                               : "Loading preview…");
             return;
         }
         p.drawImage(a, image);
@@ -788,6 +791,8 @@ class Editor : public QMainWindow {
     QString path;
     bool dirty = false, syncing = false, edit = true, needsFrame = false;
     QListWidget *list = new QListWidget;
+    QLineEdit *search = new QLineEdit;
+    QPushButton *removeScene = nullptr;
     Canvas *canvas = new Canvas;
     Welcome *welcome = new Welcome;
     QSlider *timeline = new QSlider(Qt::Horizontal);
@@ -1164,6 +1169,25 @@ class Editor : public QMainWindow {
                 Qt::QueuedConnection);
         });
     }
+    void filterScenes() {
+        const auto term = search->text().trimmed();
+        int first = -1;
+        for (int i = 0; i < list->count(); ++i) {
+            auto item = list->item(i);
+            bool match = term.isEmpty() || item->text().contains(term, Qt::CaseInsensitive) ||
+                         QFileInfo(item->toolTip()).fileName().contains(term, Qt::CaseInsensitive);
+            item->setHidden(!match);
+            if (match && first < 0)
+                first = i;
+        }
+        if (row() < 0 || list->isRowHidden(row()))
+            list->setCurrentRow(first);
+        if (first < 0 && list->count())
+            note("No matching scene. Clear the search to see all scenes.");
+        else if (statusBar()->currentMessage().startsWith("No matching scene."))
+            statusBar()->clearMessage();
+        thumbs();
+    }
     void refresh(int index = 0) {
         syncing = true;
         list->clear();
@@ -1192,6 +1216,7 @@ class Editor : public QMainWindow {
         }
         if (n)
             list->setCurrentRow(qBound(0, index, n - 1));
+        filterScenes();
         syncing = false;
         sync();
         thumbs();
@@ -1200,7 +1225,9 @@ class Editor : public QMainWindow {
     void sync() {
         invalidateFrames();
         syncing = true;
+        removeScene->setEnabled(row() >= 0 && !list->isRowHidden(row()));
         welcome->setVisible(steps().isEmpty());
+        canvas->noMatch = !steps().isEmpty() && row() < 0;
         canvas->setVisible(!steps().isEmpty());
         title->setText(path.isEmpty() ? "Untitled journey" : QFileInfo(path).baseName());
         setWindowTitle(title->text() + (dirty ? " *" : "") + "  |  Omega Infinite Zoom Studio");
@@ -1673,6 +1700,7 @@ class Editor : public QMainWindow {
             Route verify(p);
             stop();
             ++generation;
+            search->clear();
             project = p;
             path = demo ? QString() : dir;
             dirty = recover;
@@ -1983,6 +2011,7 @@ class Editor : public QMainWindow {
                     },
                     true, i);
             } else {
+                search->clear();
                 route->setCurrentText(name);
                 list->setCurrentRow(i);
                 edit = true;
@@ -2210,8 +2239,10 @@ class Editor : public QMainWindow {
             });
             return;
         }
-        if (steps().empty())
+        if (steps().empty()) {
+            note("Import artwork or open a demo before exporting.");
             return;
+        }
         guard([&] {
             QString preset = QInputDialog::getItem(this, "Export", "Output profile",
                                                    ExportProfile::names(), 0, false);
@@ -2287,6 +2318,22 @@ class Editor : public QMainWindow {
             return false;
         history(false);
         return project.json() == after;
+    }
+    bool searchSmoke() {
+        if (list->count() != 3 || row() != 0)
+            return false;
+        search->setText("ember");
+        if (row() != 1 || list->isRowHidden(1) || !removeScene->isEnabled())
+            return false;
+        search->setText("no-matching-scene");
+        if (row() != -1 || removeScene->isEnabled() || canvas->editing)
+            return false;
+        search->setText("Ember");
+        refresh(0);
+        if (row() != 1 || !list->isRowHidden(0) || !list->isRowHidden(2))
+            return false;
+        search->clear();
+        return row() == 1 && !list->isRowHidden(0) && !list->isRowHidden(2);
     }
     bool demoSmoke(QString shot) {
         QTemporaryDir tmp;
@@ -2676,6 +2723,7 @@ class Editor : public QMainWindow {
                 if (discard()) {
                     stop();
                     ++generation;
+                    search->clear();
                     project = Project();
                     path.clear();
                     dirty = false;
@@ -2897,20 +2945,11 @@ class Editor : public QMainWindow {
         list->setIconSize({104, 64});
         list->setUniformItemSizes(true);
         nav->addWidget(list, 1);
-        auto search = new QLineEdit;
         search->setPlaceholderText("Find a scene…");
         search->addAction(glyph("Search"), QLineEdit::LeadingPosition);
         search->setClearButtonEnabled(true);
         nav->insertWidget(2, search);
-        connect(search, &QLineEdit::textChanged, this, [&](QString term) {
-            for (int i = 0; i < list->count(); i++) {
-                auto item = list->item(i);
-                item->setHidden(
-                    !term.isEmpty() && !item->text().contains(term, Qt::CaseInsensitive) &&
-                    !QFileInfo(item->toolTip()).fileName().contains(term, Qt::CaseInsensitive));
-            }
-            thumbs();
-        });
+        connect(search, &QLineEdit::textChanged, this, [this] { filterScenes(); });
         connect(search, &QLineEdit::returnPressed, this, [&] {
             for (int i = 0; i < list->count(); i++)
                 if (!list->item(i)->isHidden()) {
@@ -2918,8 +2957,8 @@ class Editor : public QMainWindow {
                     break;
                 }
         });
-        connect(list, &QListWidget::currentRowChanged, this, [&](int r) {
-            if (!syncing && r >= 0) {
+        connect(list, &QListWidget::currentRowChanged, this, [this] {
+            if (!syncing) {
                 stop();
                 edit = true;
                 sync();
@@ -2941,12 +2980,20 @@ class Editor : public QMainWindow {
                 if (r >= 0 && r + dir >= 0 && r + dir < steps().size())
                     change([&] { steps().move(r, r + dir); }, true, r + dir);
             });
-        button(
+        removeScene = button(
             actions, "Remove",
             [&] {
-                if (row() >= 0 &&
-                    QMessageBox::question(this, "Scene", "Remove this route step?") == QMessageBox::Yes)
-                    change([&] { steps().removeAt(row()); }, true);
+                const int target = row();
+                if (target < 0 || list->isRowHidden(target))
+                    return;
+                auto question = QString("Remove step %1 (%2) from this route?")
+                                    .arg(target + 1)
+                                    .arg(QFileInfo(list->item(target)->toolTip()).fileName());
+                if (QMessageBox::question(this, "Remove scene", question,
+                                          QMessageBox::Yes | QMessageBox::No,
+                                          QMessageBox::No) == QMessageBox::Yes &&
+                    row() == target && !list->isRowHidden(target))
+                    change([&] { steps().removeAt(target); }, true);
             },
             "Delete");
         auto sceneTools = new QHBoxLayout;
@@ -3675,6 +3722,8 @@ int main(int argc, char **argv) {
                               : editor.gallerySmoke(app.arguments().value(3));
             app.exit(result ? 0 : 1);
         });
+    if (app.arguments().value(2) == "--search-test")
+        QTimer::singleShot(500, &editor, [&] { app.exit(editor.searchSmoke() ? 0 : 1); });
     if (app.arguments().value(2) == "--demo-test")
         QTimer::singleShot(700, &editor,
                            [&] { app.exit(editor.demoSmoke(app.arguments().value(3)) ? 0 : 1); });

@@ -4,17 +4,17 @@ Native C++20 / Qt 6 development build. Create an endless loop or a one-way camer
 
 ## Install on Windows x64
 
-**Windows users** Install 2.14.0 directly over 2.8.0 if the earlier editor failed to launch.
+**Windows users** Install 2.14.1 directly over 2.8.0 if the earlier editor failed to launch.
 
-[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.14.0-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.14.0-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
+[Download the offline MSI](https://github.com/pastemedia/Infinite-Zoom-Video/raw/refs/heads/windows-x64/OmegaZoom-2.14.1-Windows-x64.msi) and [its SHA-256 checksum](https://github.com/pastemedia/Infinite-Zoom-Video/blob/windows-x64/OmegaZoom-2.14.1-Windows-x64.msi.sha256). Verify with Get-FileHash in PowerShell. Double-click the MSI and open **Omega Infinite Zoom Studio** from Start. The installer is per-user and unsigned. Windows may show an unknown publisher warning. It includes Qt, image codecs, runtime DLLs, FFmpeg, FFprobe, DejaVu Sans Bold for captions and six demo projects. No additional downloads or setup are required.
 
-For a silent install use `msiexec /i OmegaZoom-2.14.0-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
+For a silent install use `msiexec /i OmegaZoom-2.14.1-Windows-x64.msi /qn`. Personal projects should be saved outside the installation folder. Back up existing projects before upgrading.
 
 ## Find your way around the editor
 
 Start a new project with **Ctrl+N**. Drop local PNG, JPEG, WebP or SVG artwork onto the empty canvas, or choose **Open demo**. The gallery shows six example compositions with dimensions and duration. Double-click a thumbnail or use the arrow keys and Enter. Save the project to your own folder.
 
-The left panel shows numbered scene cards with the file type and total artwork layers. Search by name or number. Use the arrows under **Import artwork** to reorder the selected scene. The trash icon removes its route step after confirmation. Hover over toolbar icons for action names and shortcuts.
+The left panel shows numbered scene cards with the file type and total artwork layers. Search by name or number. If the selected scene is hidden, the first match becomes active. Check the step number and filename before confirming removal. Use the arrows under **Import artwork** to reorder the selected scene. The trash icon removes its route step after confirmation. Hover over toolbar icons for action names and shortcuts.
 
 The timeline highlights the current segment. Wider segments show artwork and, when space permits, scene names. Narrow segments keep compact timing labels. Zoom the timeline beside **Timeline** to see more detail. The infinity icon beside the transport opens the endless camera.
 
