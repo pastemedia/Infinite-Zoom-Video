@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Omega Infinite Zoom Studio
+GenericName=Infinite Zoom Video Editor
+Comment=Create and render continuous infinite-zoom videos offline
+Exec=omegazoom %f
+Icon=omegazoom
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;Graphics;
+Keywords=zoom;video;editor;animation;droste;parallax;
+StartupNotify=true
+StartupWMClass=omegazoom

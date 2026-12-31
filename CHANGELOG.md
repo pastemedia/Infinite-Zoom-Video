@@ -1,3 +1,11 @@
+# 6.1.0 • Direct streaming, parallel rendering, and cross-platform studio
+
+- Add direct FFmpeg streaming export (`--stream`) for MP4, WebM, ProRes 422, 8K ProRes, and ProRes 4444 alpha with zero PNG scratch I/O and clean cancellation recovery.
+- Parallelize deterministic CPU pixel stages (`render/parallel.h`, aperture focus blur, lens distortion, linear-light blending, grading, motion blur) and add a multi-process CPU export worker pool (`--jobs 1..8`) with bit-exact PNG parity.
+- Replace the multi-step export popups with a unified Export dialog, live status-bar progress/fps/ETA indicator, searchable Command Palette (`Ctrl+P`), and instant CLI `--help` / `--version` flags.
+- Modularize the desktop frontend into separate compiled translation units with zero Release compiler warnings, refactor project schema handling (preserving full schema 1–22 compatibility), and add a GNU GPLv3 `LICENSE`.
+- Add Linux (Ubuntu 24.04 + ASan/UBSan + `.deb` packaging) and macOS (Apple Silicon) CI workflows, CMake presets, and FreeDesktop/AppStream metadata.
+
 # 6.0.1 • Preview performance and project history
 
 - Reuse overlapping samples in aperture blur and skip distant polygon edges while feathering.

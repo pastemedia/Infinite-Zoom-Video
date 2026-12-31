@@ -569,25 +569,32 @@ static void gradeImage(QImage &out, const Settings &scene, QRect region,
             return lut;
         };
         auto reds = table(red), greens = table(green), blues = table(blue);
-        for (int y = region.top(); y <= region.bottom(); ++y) {
-            auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
-            for (int x = region.left(); x <= region.right(); ++x) {
-                if (clip && !clip->contains(QPointF(x + .5, y + .5)))
-                    continue;
-                QRgb c = line[x];
-                int rv = reds[qRed(c)], gv = greens[qGreen(c)], bv = blues[qBlue(c)];
-                if (scene.saturation != 1) {
-                    double luma = .2126 * rv + .7152 * gv + .0722 * bv;
-                    auto adjust = [&](int channel) {
-                        return qBound(0, qRound(luma + (channel - luma) * scene.saturation), 255);
-                    };
-                    rv = adjust(rv);
-                    gv = adjust(gv);
-                    bv = adjust(bv);
+        out.bits();
+        auto gradeRows = [&](int y0, int y1) {
+            for (int y = y0; y <= y1; ++y) {
+                auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
+                for (int x = region.left(); x <= region.right(); ++x) {
+                    if (clip && !clip->contains(QPointF(x + .5, y + .5)))
+                        continue;
+                    QRgb c = line[x];
+                    int rv = reds[qRed(c)], gv = greens[qGreen(c)], bv = blues[qBlue(c)];
+                    if (scene.saturation != 1) {
+                        double luma = .2126 * rv + .7152 * gv + .0722 * bv;
+                        auto adjust = [&](int channel) {
+                            return qBound(0, qRound(luma + (channel - luma) * scene.saturation), 255);
+                        };
+                        rv = adjust(rv);
+                        gv = adjust(gv);
+                        bv = adjust(bv);
+                    }
+                    line[x] = qRgb(rv, gv, bv);
                 }
-                line[x] = qRgb(rv, gv, bv);
             }
-        }
+        };
+        if (clip)
+            gradeRows(region.top(), region.bottom());
+        else
+            parallelRows(region.top(), region.bottom(), 32, gradeRows);
     }
 }
 
@@ -667,39 +674,43 @@ static void prepareVideo(QImage &layer, const VideoStyle &style) {
     double norm = kr * kr + kg * kg + kb * kb;
     QImage result(layer.size(), QImage::Format_ARGB32_Premultiplied);
     check(!result.isNull(), "Cannot allocate keyed video");
-    for (int y = 0; y < layer.height(); ++y) {
-        auto raw = reinterpret_cast<const QRgb *>(original.constScanLine(y));
-        auto graded = reinterpret_cast<const QRgb *>(layer.constScanLine(y));
-        auto dst = reinterpret_cast<QRgb *>(result.scanLine(y));
-        auto alpha = mask.isNull() ? nullptr : mask.constScanLine(y);
-        for (int x = 0; x < layer.width(); ++x) {
-            int a = alpha ? alpha[x] : 255;
-            QRgb pixel = graded[x];
-            if (key.isValid() && a) {
-                int r = qRed(raw[x]) - key.red(), g = qGreen(raw[x]) - key.green(),
-                    b = qBlue(raw[x]) - key.blue();
-                double delta = std::sqrt((r * r + g * g + b * b) / (3. * 255 * 255)) - style.tolerance;
-                if (style.spill > 0 && norm > 1 && delta > 0) {
-                    double weight = style.spill * qBound(0., 1 - delta / (style.softness + .2), 1.);
-                    double amount =
-                        weight *
-                        qMax(0., (kr * qRed(pixel) + kg * qGreen(pixel) + kb * qBlue(pixel)) / norm);
-                    auto suppress = [&](int channel, double hue) {
-                        return qBound(0, qRound(channel - amount * hue), 255);
-                    };
-                    pixel = qRgb(suppress(qRed(pixel), kr), suppress(qGreen(pixel), kg),
-                                 suppress(qBlue(pixel), kb));
+    const bool validKey = key.isValid();
+    const int keyR = key.red(), keyG = key.green(), keyB = key.blue();
+    parallelRows(0, layer.height() - 1, 32, [&](int y0, int y1) {
+        for (int y = y0; y <= y1; ++y) {
+            auto raw = reinterpret_cast<const QRgb *>(original.constScanLine(y));
+            auto graded = reinterpret_cast<const QRgb *>(layer.constScanLine(y));
+            auto dst = reinterpret_cast<QRgb *>(result.scanLine(y));
+            auto alpha = mask.isNull() ? nullptr : mask.constScanLine(y);
+            for (int x = 0; x < layer.width(); ++x) {
+                int a = alpha ? alpha[x] : 255;
+                QRgb pixel = graded[x];
+                if (validKey && a) {
+                    int r = qRed(raw[x]) - keyR, g = qGreen(raw[x]) - keyG, b = qBlue(raw[x]) - keyB;
+                    double delta =
+                        std::sqrt((r * r + g * g + b * b) / (3. * 255 * 255)) - style.tolerance;
+                    if (style.spill > 0 && norm > 1 && delta > 0) {
+                        double weight = style.spill * qBound(0., 1 - delta / (style.softness + .2), 1.);
+                        double amount =
+                            weight * qMax(0., (kr * qRed(pixel) + kg * qGreen(pixel) + kb * qBlue(pixel)) /
+                                                  norm);
+                        auto suppress = [&](int channel, double hue) {
+                            return qBound(0, qRound(channel - amount * hue), 255);
+                        };
+                        pixel = qRgb(suppress(qRed(pixel), kr), suppress(qGreen(pixel), kg),
+                                     suppress(qBlue(pixel), kb));
+                    }
+                    if (delta <= 0)
+                        a = 0;
+                    else if (delta < style.softness) {
+                        double u = delta / style.softness;
+                        a = qRound(a * u * u * (3 - 2 * u));
+                    }
                 }
-                if (delta <= 0)
-                    a = 0;
-                else if (delta < style.softness) {
-                    double u = delta / style.softness;
-                    a = qRound(a * u * u * (3 - 2 * u));
-                }
+                dst[x] = qPremultiply(qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), a));
             }
-            dst[x] = qPremultiply(qRgba(qRed(pixel), qGreen(pixel), qBlue(pixel), a));
         }
-    }
+    });
     layer = result;
 }
 static void compositeVideo(QPainter &p, const VideoStyle &style, QImage layer, QRectF box, double enter,
@@ -831,7 +842,53 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                 out = acceleratedStack(size, radii, paint);
             check(!out.isNull() && out.size() == size, "Invalid GPU stack");
         }
-        if (!batch)
+        if (!batch) {
+            auto applyFocus = [&](QImage &img, int k) {
+                if (!depth && rig[Rig::Aperture] > 0) {
+                    auto [radius, blur] = focusRadii(k);
+                    if (radius > 1.1 && steps[start].flight.fx[Flight::Bokeh] > 0) {
+                        if (blur >= 1)
+                            img = apertureDisk(img, blur, steps[start].flight.fx[Flight::Squeeze]);
+                    } else if (radius > 1.1)
+                        img = img.scaled(qMax(1, int(img.width() / radius)),
+                                         qMax(1, int(img.height() / radius)), Qt::IgnoreAspectRatio,
+                                         Qt::SmoothTransformation)
+                                  .scaled(region.size(), Qt::IgnoreAspectRatio,
+                                          Qt::SmoothTransformation);
+                }
+            };
+            auto blendLayer = [&](const QImage &srcImg, int k) {
+                if (k >= 0 && scene.planes[k].v[Plane::Shadow] > 0)
+                    castShade(out, srcImg, region, scene.planes[k].v[Plane::Shadow], phase, clip);
+                (void)linear(0);
+                (void)encoded(0);
+                out.bits();
+                const int left = region.left(), right = region.right(), top = region.top();
+                auto blendRows = [&](int y0, int y1) {
+                    for (int y = y0; y <= y1; ++y) {
+                        auto src = reinterpret_cast<const QRgb *>(srcImg.constScanLine(y - top));
+                        auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
+                        for (int x = left; x <= right; ++x) {
+                            QRgb pixel = src[x - left];
+                            if (k >= 0 && pixel == 0)
+                                continue;
+                            int alpha = qAlpha(pixel);
+                            if (alpha == 255)
+                                dst[x] = pixel;
+                            else if (k < 0 || alpha) {
+                                if (!alpha && (!depth || !clip.contains(QPointF(x + .5, y + .5))))
+                                    continue;
+                                dst[x] = mix(k < 0 ? qRgb(16, 20, 26) : dst[x],
+                                             qUnpremultiply(pixel), alpha / 255.);
+                            }
+                        }
+                    }
+                };
+                if ((depth > 0 && k < 0) || qint64(region.width()) * region.height() < 120000)
+                    blendRows(top, region.bottom());
+                else
+                    parallelRows(top, region.bottom(), 32, blendRows);
+            };
             for (int k = -1; k < scene.overlays.size(); k++) {
                 auto draw = [&](QPainter &p) { paint(p, k); };
                 if (acceleratedLayer)
@@ -845,38 +902,10 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                     draw(painter);
                 }
                 check(!layer.isNull() && layer.size() == region.size(), "Scene rasterization failed");
-                if (!depth && rig[Rig::Aperture] > 0) {
-                    auto [radius, blur] = focusRadii(k);
-                    if (radius > 1.1 && steps[start].flight.fx[Flight::Bokeh] > 0) {
-                        if (blur >= 1)
-                            layer = apertureDisk(layer, blur, steps[start].flight.fx[Flight::Squeeze]);
-                    } else if (radius > 1.1)
-                        layer =
-                            layer
-                                .scaled(qMax(1, int(layer.width() / radius)),
-                                        qMax(1, int(layer.height() / radius)), Qt::IgnoreAspectRatio,
-                                        Qt::SmoothTransformation)
-                                .scaled(region.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                }
-                if (k >= 0 && scene.planes[k].v[Plane::Shadow] > 0)
-                    castShade(out, layer, region, scene.planes[k].v[Plane::Shadow], phase, clip);
-                for (int y = region.top(); y <= region.bottom(); ++y) {
-                    auto src = reinterpret_cast<const QRgb *>(layer.constScanLine(y - region.top()));
-                    auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
-                    for (int x = region.left(); x <= region.right(); ++x) {
-                        QRgb pixel = src[x - region.left()];
-                        int alpha = qAlpha(pixel);
-                        if (alpha == 255)
-                            dst[x] = pixel;
-                        else if (k < 0 || alpha) {
-                            if (!alpha && (!depth || !clip.contains(QPointF(x + .5, y + .5))))
-                                continue;
-                            dst[x] = mix(k < 0 ? qRgb(16, 20, 26) : dst[x], qUnpremultiply(pixel),
-                                         alpha / 255.);
-                        }
-                    }
-                }
+                applyFocus(layer, k);
+                blendLayer(layer, k);
             }
+        }
         for (const auto &side : s.portals) {
             Step port;
             port.x = side.x;
@@ -958,41 +987,48 @@ QImage Renderer::artwork(const Project &pr, const Route &r, double frame, QSize 
                                           .adjusted(-softness, -softness, softness, softness)});
             }
         }
-        QList<Edge> active;
-        active.reserve(edges.size());
-        for (int y = area.top(); y <= area.bottom(); y++) {
-            active.clear();
-            for (const auto &edge : std::as_const(edges))
-                if (y + .5 >= edge.bounds.top() && y + .5 <= edge.bounds.bottom())
-                    active.append(edge);
-            auto a = reinterpret_cast<const QRgb *>(background.constScanLine(y));
-            auto b = reinterpret_cast<QRgb *>(out.scanLine(y));
-            for (int x = area.left(); x <= area.right(); x++) {
-                if (a[x] == b[x])
-                    continue;
-                double t = u;
-                if (feather) {
-                    QPointF pt(x + .5, y + .5);
-                    auto q = boundary.map(pt);
-                    double d =
-                        std::min({q.x(), q.y(), size.width() - q.x(), size.height() - q.y()}) / scale;
-                    // Edges outside the feather band cannot affect the clamped blend.
-                    for (const auto &edge : std::as_const(active)) {
-                        if (pt.x() < edge.bounds.left() || pt.x() > edge.bounds.right())
-                            continue;
-                        auto nearest =
-                            edge.a +
-                            edge.v *
-                                qBound(0., QPointF::dotProduct(pt - edge.a, edge.v) / edge.length2, 1.);
-                        d = qMin(d, QLineF(pt, nearest).length());
-                    }
-                    if (d >= softness)
+        (void)linear(0);
+        (void)encoded(0);
+        out.bits();
+        parallelRows(area.top(), area.bottom(), 24, [&](int y0, int y1) {
+            QList<Edge> active;
+            active.reserve(edges.size());
+            for (int y = y0; y <= y1; y++) {
+                active.clear();
+                for (const auto &edge : std::as_const(edges))
+                    if (y + .5 >= edge.bounds.top() && y + .5 <= edge.bounds.bottom())
+                        active.append(edge);
+                auto a = reinterpret_cast<const QRgb *>(background.constScanLine(y));
+                auto b = reinterpret_cast<QRgb *>(out.scanLine(y));
+                for (int x = area.left(); x <= area.right(); x++) {
+                    if (a[x] == b[x])
                         continue;
-                    t = d / softness;
+                    double t = u;
+                    if (feather) {
+                        QPointF pt(x + .5, y + .5);
+                        auto q = boundary.map(pt);
+                        double d = std::min({q.x(), q.y(), size.width() - q.x(),
+                                             size.height() - q.y()}) /
+                                   scale;
+                        // Edges outside the feather band cannot affect the clamped blend.
+                        for (const auto &edge : std::as_const(active)) {
+                            if (pt.x() < edge.bounds.left() || pt.x() > edge.bounds.right())
+                                continue;
+                            auto nearest =
+                                edge.a +
+                                edge.v * qBound(0., QPointF::dotProduct(pt - edge.a, edge.v) /
+                                                        edge.length2,
+                                                1.);
+                            d = qMin(d, QLineF(pt, nearest).length());
+                        }
+                        if (d >= softness)
+                            continue;
+                        t = d / softness;
+                    }
+                    b[x] = mix(a[x], b[x], t);
                 }
-                b[x] = mix(a[x], b[x], t);
             }
-        }
+        });
     }
     if (steps[start].flight != Flight{})
         atmosphere(out, steps[start].flight, u);
@@ -1030,13 +1066,19 @@ QImage Renderer::frame(const Project &pr, const Route &r, double frame, QSize si
             out = sample;
             continue;
         }
-        for (int y = 0; y < size.height(); ++y) {
-            auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
-            auto src = reinterpret_cast<const QRgb *>(sample.constScanLine(y));
-            for (int x = 0; x < size.width(); ++x)
-                if (dst[x] != src[x])
-                    dst[x] = mix(dst[x], src[x], 1. / (i + 1));
-        }
+        (void)linear(0);
+        (void)encoded(0);
+        out.bits();
+        const double weight = 1. / (i + 1);
+        parallelRows(0, size.height() - 1, 32, [&](int y0, int y1) {
+            for (int y = y0; y <= y1; ++y) {
+                auto dst = reinterpret_cast<QRgb *>(out.scanLine(y));
+                auto src = reinterpret_cast<const QRgb *>(sample.constScanLine(y));
+                for (int x = 0; x < size.width(); ++x)
+                    if (dst[x] != src[x])
+                        dst[x] = mix(dst[x], src[x], weight);
+            }
+        });
     }
     if (pr.hasClip(int(frame)) || !pr.captions.empty()) {
         auto composite = [&](QPainter &painter) {

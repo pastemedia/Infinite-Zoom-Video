@@ -24,4 +24,7 @@ app = Studio("omegazoom.exe")
 app.apply("examples/Orbit.ozm", [{"step": 0, "set": {"orbit": .35}}], "Flight.ozmp")
 app.run("unpack", "Flight.ozmp", "--out", "Flight.ozm")
 app.render("Flight.ozm", "Flight.mov")
+# Pass stream=True to pipe frames directly into FFmpeg without PNG checkpoints,
+# and optionally jobs=4 to control parallel CPU worker processes:
+app.render("Flight.ozm", "Flight-stream.mov", stream=True, jobs=4)
 ```

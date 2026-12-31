@@ -150,3 +150,12 @@ Run python tests/flight.py build/release/omegazoom --8k after deploying the infe
 ## Orbit checks
 
 Run python tests/orbit.py build/release/omegazoom --8k with local inference assets installed. It checks motion recipes, malformed inputs, depth planes, perspective bridge geometry, 24-frame ProRes exports and a decoded alpha plane. The optional 8K pass needs at least 5 GiB scratch space. Use the Orbit demo to check all four camera views and the application benchmark. Compare the same project at the same preview size on each target adapter, reporting the driver, hardware, cold launch, frame time and any fallback. A software OpenGL run does not qualify a physical adapter.
+
+## Direct streaming export, CLI flags, and parallel workers
+
+Run `python3 tests/stream.py build/release/omegazoom` from the repository root with FFmpeg (`libx264`/`libopenh264`, `libvpx-vp9`, `prores_ks`, `aac`, `libopus`) and FFprobe on PATH. It verifies `--version` and `--help`, flag rejections (`--stream` with PNG sequences or `--resume`, out-of-range `--jobs`), byte-exact PNG parity between `--jobs 1` and `--jobs 4`, pixel parity (`MAE < 1.0`) between streamed and PNG-checkpointed MP4 outputs, WebM and ProRes 4444 alpha streaming, mid-stream pause/cancel cleanup and retry, and mixed-preset `--stream` batches.
+
+## Sanitizers and cross-platform CI
+
+- **Linux ASan + UBSan:** Configure and build `--preset linux-asan`, then run `ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ctest --preset linux-asan -R '^(core|validate)$'` plus a streamed multi-worker CLI render.
+- **GitHub Actions:** `.github/workflows/linux.yml` runs Release builds, all 12 CTest targets, 9 Python integration suites, `.deb` packaging, and ASan/UBSan checks on Ubuntu 24.04. `.github/workflows/macos.yml` builds with Homebrew Qt 6 on Apple Silicon and runs CTest plus `tests/integration.py` and `tests/stream.py`.

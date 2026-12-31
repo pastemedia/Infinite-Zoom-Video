@@ -1,5 +1,6 @@
 #pragma once
 #include "core/studio.h"
+#include "parallel.h"
 #include <vector>
 namespace oz {
 // The same spatial samples are used for every frame so grain-free aperture
@@ -25,37 +26,41 @@ inline QImage apertureDisk(const QImage &layer, double radius, double squeeze) {
         }
     };
     const int width = small.width();
+    const int height = small.height();
+    const int ryi = int(ry);
     QVector<int> spans;
     unsigned count = 0;
-    for (int j = -int(ry); j <= int(ry); ++j) {
+    for (int j = -ryi; j <= ryi; ++j) {
         int span = int(rx * std::sqrt(qMax(0., 1 - j * j / (ry * ry))));
         spans.append(span);
         count += 2 * span + 1;
     }
-    std::vector<Sum> row(width);
-    for (int y = 0; y < small.height(); y++) {
-        std::fill(row.begin(), row.end(), Sum{});
-        for (int j = -int(ry); j <= int(ry); j++) {
-            auto line = reinterpret_cast<const QRgb *>(
-                small.constScanLine(qBound(0, y + j, small.height() - 1)));
-            int span = spans.at(j + int(ry));
-            Sum window;
-            for (int i = -span; i <= span; i++)
-                window.add(line[qBound(0, i, width - 1)]);
+    parallelRows(0, height - 1, 16, [&](int y0, int y1) {
+        std::vector<Sum> row(width);
+        for (int y = y0; y <= y1; y++) {
+            std::fill(row.begin(), row.end(), Sum{});
+            for (int j = -ryi; j <= ryi; j++) {
+                auto line =
+                    reinterpret_cast<const QRgb *>(small.constScanLine(qBound(0, y + j, height - 1)));
+                int span = spans.at(j + ryi);
+                Sum window;
+                for (int i = -span; i <= span; i++)
+                    window.add(line[qBound(0, i, width - 1)]);
+                for (int x = 0; x < width; x++) {
+                    row[x].rb += window.rb;
+                    row[x].ag += window.ag;
+                    window.remove(line[qMax(0, x - span)]);
+                    window.add(line[qMin(width - 1, x + span + 1)]);
+                }
+            }
+            auto dest = reinterpret_cast<QRgb *>(result.scanLine(y));
             for (int x = 0; x < width; x++) {
-                row[x].rb += window.rb;
-                row[x].ag += window.ag;
-                window.remove(line[qMax(0, x - span)]);
-                window.add(line[qMin(width - 1, x + span + 1)]);
+                auto [rb, ag] = row[x];
+                dest[x] = qRgba(quint32(rb >> 32) / count, quint32(ag) / count,
+                                quint32(rb) / count, quint32(ag >> 32) / count);
             }
         }
-        auto dest = reinterpret_cast<QRgb *>(result.scanLine(y));
-        for (int x = 0; x < width; x++) {
-            auto [rb, ag] = row[x];
-            dest[x] = qRgba(quint32(rb >> 32) / count, quint32(ag) / count, quint32(rb) / count,
-                            quint32(ag >> 32) / count);
-        }
-    }
+    });
     return result.scaled(layer.size(), Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
 }
 inline void atmosphere(QImage &out, const Flight &flight, double u) {
@@ -65,30 +70,34 @@ inline void atmosphere(QImage &out, const Flight &flight, double u) {
         return;
     int w = out.width(), h = out.height();
     if (fx[Flight::Distortion] || fx[Flight::Squeeze]) {
-        auto original = out;
+        const QImage original = out.copy();
         double warp = .14 * fx[Flight::Distortion] * envelope,
                stretch = .12 * fx[Flight::Squeeze] * envelope;
-        for (int y = 0; y < h; y++) {
-            auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
-            for (int x = 0; x < w; x++) {
-                double dx = (x + .5) * 2 / w - 1, dy = (y + .5) * 2 / h - 1;
-                double f = (1 + warp * (dx * dx + dy * dy)) / (1 + 2 * qMax(warp, 0.) + qAbs(stretch));
-                double sx = qBound(0., (1 + dx * f * (1 - stretch)) * w / 2 - .5, w - 1.);
-                double sy = qBound(0., (1 + dy * f * (1 + stretch)) * h / 2 - .5, h - 1.);
-                int l = int(sx), r = qMin(l + 1, w - 1);
-                auto a = reinterpret_cast<const QRgb *>(original.constScanLine(int(sy)));
-                auto b =
-                    reinterpret_cast<const QRgb *>(original.constScanLine(qMin(h - 1, int(sy) + 1)));
-                auto mix = [&](auto channel) {
-                    return qRound(std::lerp(
-                        std::lerp(double(channel(a[l])), double(channel(a[r])), sx - l),
-                        std::lerp(double(channel(b[l])), double(channel(b[r])), sx - l), sy - int(sy)));
-                };
-                line[x] =
-                    qRgb(mix([](QRgb p) { return qRed(p); }), mix([](QRgb p) { return qGreen(p); }),
-                         mix([](QRgb p) { return qBlue(p); }));
+        parallelRows(0, h - 1, 24, [&](int y0, int y1) {
+            for (int y = y0; y <= y1; y++) {
+                auto line = reinterpret_cast<QRgb *>(out.scanLine(y));
+                for (int x = 0; x < w; x++) {
+                    double dx = (x + .5) * 2 / w - 1, dy = (y + .5) * 2 / h - 1;
+                    double f =
+                        (1 + warp * (dx * dx + dy * dy)) / (1 + 2 * qMax(warp, 0.) + qAbs(stretch));
+                    double sx = qBound(0., (1 + dx * f * (1 - stretch)) * w / 2 - .5, w - 1.);
+                    double sy = qBound(0., (1 + dy * f * (1 + stretch)) * h / 2 - .5, h - 1.);
+                    int l = int(sx), r = qMin(l + 1, w - 1);
+                    auto a = reinterpret_cast<const QRgb *>(original.constScanLine(int(sy)));
+                    auto b = reinterpret_cast<const QRgb *>(
+                        original.constScanLine(qMin(h - 1, int(sy) + 1)));
+                    auto mix = [&](auto channel) {
+                        return qRound(std::lerp(
+                            std::lerp(double(channel(a[l])), double(channel(a[r])), sx - l),
+                            std::lerp(double(channel(b[l])), double(channel(b[r])), sx - l),
+                            sy - int(sy)));
+                    };
+                    line[x] = qRgb(mix([](QRgb p) { return qRed(p); }),
+                                   mix([](QRgb p) { return qGreen(p); }),
+                                   mix([](QRgb p) { return qBlue(p); }));
+                }
             }
-        }
+        });
     }
     QPainter p(&out);
     p.setRenderHint(QPainter::Antialiasing);

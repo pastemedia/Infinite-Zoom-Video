@@ -1,0 +1,67 @@
+name: Linux native tests and sanitizers
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ pkg-config \
+            qt6-base-dev libqt6opengl6-dev libgl-dev qt6-svg-dev \
+            libarchive-dev libwebp-dev ffmpeg python3
+      - name: Configure and build Release
+        run: |
+          cmake --preset release
+          cmake --build --preset release -j"$(nproc)"
+      - name: Run CTest
+        run: ctest --preset release -j"$(nproc)" --output-on-failure
+      - name: Run Python integration suites
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          for suite in integration alignment advanced automation motion mix video layers stream; do
+            echo "::group::tests/${suite}.py"
+            python3 "tests/${suite}.py" build/release/omegazoom
+            echo "::endgroup::"
+          done
+      - name: Package .deb
+        run: |
+          chmod +x packaging/linux/package-deb.sh
+          packaging/linux/package-deb.sh build/release dist
+          dpkg-deb --info dist/omegazoom_*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Linux-ubuntu-24.04-deb
+          path: dist/omegazoom_*.deb
+
+  sanitizers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ pkg-config \
+            qt6-base-dev libqt6opengl6-dev libgl-dev qt6-svg-dev \
+            libarchive-dev libwebp-dev ffmpeg python3
+      - name: Build and test with ASan + UBSan
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          cmake --preset linux-asan
+          cmake --build --preset linux-asan -j"$(nproc)"
+          ctest --preset linux-asan -R '^(core|validate)$' --output-on-failure
+          build/linux-asan/omegazoom --version
+          build/linux-asan/omegazoom --help >/dev/null
+          build/linux-asan/omegazoom render --project examples/Window.ozm --preset 720p-mp4 --out /tmp/asan.mp4 --stream --jobs 2
+          rm -f /tmp/asan.mp4

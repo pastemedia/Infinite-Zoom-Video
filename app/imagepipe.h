@@ -75,6 +75,8 @@ inline int serveImages(bool gpu = false) {
             return image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         };
     }
+    std::optional<Project> cachedProject;
+    std::optional<Route> cachedRoute;
     while (true) {
         auto line = input.readLine(32 << 20);
         if (line.isEmpty())
@@ -92,13 +94,18 @@ inline int serveImages(bool gpu = false) {
                     response["hash"] = digest(file);
                 image = renderer.thumb(file, {104, 64});
             } else {
-                auto p = Project::parse(o["project"].toObject(), QDir::current());
+                if (o.contains("project")) {
+                    cachedProject = Project::parse(o["project"].toObject(), QDir::current());
+                    cachedRoute.emplace(*cachedProject);
+                }
+                check(cachedProject.has_value() && cachedRoute.has_value(), "Missing project");
                 QSize size(o["width"].toInt(), o["height"].toInt());
                 check(!size.isEmpty() && size.width() <= 3840 && size.height() <= 3840 &&
                           qint64(size.width()) * size.height() <= 8294400,
                       "Invalid preview size");
                 renderer.draftJpeg = o["draft"].toBool();
-                image = renderer.frame(p, Route(p), o["frame"].toInt(), size);
+                renderer.mediaOnly = o["mediaOnly"].toBool();
+                image = renderer.frame(*cachedProject, *cachedRoute, o["frame"].toInt(), size);
             }
             check(!image.isNull(), "Image unavailable");
             response["bytes"] = double(image.sizeInBytes());
@@ -120,14 +127,37 @@ inline int serveImages(bool gpu = false) {
 class ImagePipe {
     QProcess proc;
     bool gpu = false;
+    bool singleThread = false;
     void fail() {
         proc.kill();
         proc.waitForFinished(2000);
         check(false, "Image worker stopped or timed out. Check the source and try again.");
     }
+    void ensureStarted() {
+        if (proc.state() != QProcess::NotRunning)
+            return;
+        auto env = QProcessEnvironment::systemEnvironment();
+        bool customEnv = false;
+        if (gpu && qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
+            // Export itself uses the offscreen platform. A GL worker needs the native driver.
+            env.remove("QT_QPA_PLATFORM");
+            customEnv = true;
+        }
+        if (singleThread) {
+            env.insert("OZ_RENDER_THREADS", "1");
+            customEnv = true;
+        }
+        if (customEnv)
+            proc.setProcessEnvironment(env);
+        proc.start(QCoreApplication::applicationFilePath(),
+                   {gpu ? "image-worker-gl" : "image-worker"});
+        if (!proc.waitForStarted())
+            fail();
+    }
 
   public:
-    explicit ImagePipe(bool accelerated = false) : gpu(accelerated) {}
+    explicit ImagePipe(bool accelerated = false, bool singleThreadedWorker = false)
+        : gpu(accelerated), singleThread(singleThreadedWorker) {}
     ~ImagePipe() {
         if (proc.state() != QProcess::NotRunning) {
             proc.closeWriteChannel();
@@ -137,30 +167,24 @@ class ImagePipe {
             }
         }
     }
-    ImageResult query(Obj request, QSize expected) {
-        if (proc.state() == QProcess::NotRunning) {
-            if (gpu && qEnvironmentVariable("QT_QPA_PLATFORM") == "offscreen") {
-                // Export itself uses the offscreen platform. A GL worker needs the native driver.
-                auto env = QProcessEnvironment::systemEnvironment();
-                env.remove("QT_QPA_PLATFORM");
-                proc.setProcessEnvironment(env);
-            }
-            proc.start(QCoreApplication::applicationFilePath(),
-                       {gpu ? "image-worker-gl" : "image-worker"});
-            if (!proc.waitForStarted())
-                fail();
-        }
+    void send(const Obj &request) {
+        ensureStarted();
         auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact) + '\n';
         check(bytes.size() < 32 * 1024 * 1024, "Preview request too large");
         if (proc.write(bytes) != bytes.size())
             fail();
+        while (proc.bytesToWrite() > 0)
+            if (!proc.waitForBytesWritten(5000))
+                fail();
+    }
+    ImageResult recv(QSize expected, bool alpha = false) {
         while (!proc.canReadLine())
             if (!proc.waitForReadyRead(gpu ? 120000 : 30000))
                 fail();
         auto result = QJsonDocument::fromJson(proc.readLine()).object();
         if (result.contains("error"))
             throw std::runtime_error(result["error"].toString().toStdString());
-        QImage image(expected, QImage::Format_RGB32);
+        QImage image(expected, alpha ? QImage::Format_ARGB32_Premultiplied : QImage::Format_RGB32);
         if (image.isNull() || result["bytes"].toInt() != image.sizeInBytes())
             fail();
         qint64 pos = 0;
@@ -170,7 +194,12 @@ class ImagePipe {
                 fail();
             pos += n;
         }
+        image.setColorSpace(QColorSpace::SRgb);
         return {image, result["hash"].toString(), {result["width"].toInt(), result["height"].toInt()}};
+    }
+    ImageResult query(Obj request, QSize expected, bool alpha = false) {
+        send(request);
+        return recv(expected, alpha);
     }
     static ImagePipe &local(bool gpu = false) {
         static QThreadStorage<ImagePipe *> cpuPipe, gpuPipe;

@@ -44,3 +44,28 @@ A two-second stereo fixture was packaged by the installed Windows app under Wine
 Using software Mesa and a virtual display, a 384 × 216 Window project with a silent H.264 layer and 180° shutter exported 24 PNGs through the OpenGL worker. A second run without display access logged CPU fallback and completed 24 PNGs. The preview check measured a sampled mean absolute error of 0.96 per 8-bit RGB channel. Proxy playback displayed 10 frames and skipped 8 before the check stopped. The proxy bypasses shutter sampling during playback. These results do not measure a physical GPU.
 
 The installed Windows app under Wine imported the packaged video layer and produced a 72-frame 1080p H.264 export with motion blur and captions. FFprobe reported 3.0 seconds.
+
+## 6.1.0 parallel CPU renderer and multi-worker streaming export
+
+Measured on a 4-core Linux x86-64 VM (Ubuntu 24.04, GCC 13, Qt 6.4.2, Release build, software libx264/AAC via FFmpeg). These are single-machine observations, not cross-platform performance guarantees or release targets.
+
+### Interactive CPU preview (`tests/preview_bench.py`, 960 × 540, 12 warm frames, median of 3 runs)
+
+| Fixture | Baseline (single-thread) | Parallel CPU pool | Speedup | Frame SHA-256 parity |
+|---|---:|---:|---:|---|
+| Focus (aperture blur + optics) | 114.74 ms | 75.42 ms | 1.52× (−34.3%) | Bit-exact match |
+| Endless | 65.10 ms | 64.73 ms | 1.01× | Bit-exact match |
+| Orbit | 128.58 ms | 128.10 ms | 1.00× | Bit-exact match |
+| Feather | 62.51 ms | 62.88 ms | 0.99× | Bit-exact match |
+| Perspective | 36.32 ms | 38.62 ms | 0.94× | Bit-exact match |
+
+### 720p H.264 `--stream` export (baseline single-worker vs. default 4-worker `FramePool`)
+
+| Fixture | Frames | Baseline (`--jobs 1` / pre-pool) | Parallel (`--jobs 4`) | Speedup |
+|---|---:|---:|---:|---:|
+| Orbit (`examples/Orbit.ozm`) | 300 | 42.15 s | 18.11 s | 2.33× (−57.0%) |
+| Endless (`examples/Endless.ozm`) | 300 | 27.33 s | 17.58 s | 1.55× (−35.7%) |
+| Journey (`examples/Journey.ozm`) | 900 | 37.69 s (`--jobs 1`) | 31.74 s | 1.19× (−15.8%) |
+
+PNG sequence parity check on `examples/Window.ozm` (150 frames): 150/150 PNG files were byte-identical between `--jobs 1` and `--jobs 4` (including sRGB color-space chunks). Hardware GPU drivers, physical Windows 4 GB machines, and 4K/8K sustained throughput remain separate qualification targets.
+

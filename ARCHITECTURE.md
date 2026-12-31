@@ -200,3 +200,15 @@ Scenes may store planes, one array for each overlay in stacking order. Each cont
 A step can include tracking as [curve, autofocus, dollyZoom]. The flow factor from 0 to 1 scales time-weighted Bézier tangents on both paths, with stationary endpoints. Autofocus takes the normalized target Z as the focus value. Dolly zoom adjusts focal length against camera displacement. The camera has a near limit and a minimum projection distance. These controls do not implement arbitrary geometry collision detection. Earlier files use zero and false. The parser rejects these extensions below schema 22. Templates include tracking and omit artwork plane transforms.
 
 For supported active stacks, a GL worker retains two accumulation textures and one layer target. It blends linear RGB after unpremultiplying each layer. Small aperture kernels sample the source texture before blending. A CPU path handles wider blur and shadow passes. The final image crosses a process boundary for the editor or encoder.
+
+## Direct streaming export (`--stream`) and parallel CPU rendering (`--jobs`)
+
+For video presets (MP4, WebM, ProRes 422, 8K ProRes, Alpha 4444), passing `--stream` bypasses intermediate PNG checkpoint files and pipes rendered frames directly to FFmpeg's stdin as `rgb24` (opaque presets) or straight `rgba` (`alpha-4444`). The shared renderer, audio mixing, source-digest re-checks, cooperative pause/cancel signals, FFprobe stream/frame verification, and first/last seek checks remain identical. Because no PNG checkpoints are persisted, `--stream` is incompatible with `--resume` and image-sequence presets, and cleans up its temporary `.job` folder on cancellation or failure.
+
+Within a single frame, pure-C++ scanline stages (`render/parallel.h`, `render/atmosphere.h`, `render/cpu.cpp`)—including aperture disk blur, lens distortion/squeeze warping, color grading, linear-light layer compositing on large layers, transition blending, and 4-sample motion-blur accumulation—dispatch rows across a lightweight C++20 thread pool (`OZ_RENDER_THREADS` overrides thread count) while keeping Qt `QPainter` and `QSvgRenderer` strictly single-threaded per process for bit-exact determinism.
+
+During headless CPU exports (`!gpu`, no timed video clips, at least 8 frames, up to 3840 px), `app/cli.cpp` dispatches frames across a sliding window of up to 4 isolated `image-worker` processes (`--jobs 1..8`, each pinned to `OZ_RENDER_THREADS=1`). Workers cache the parsed `Project` and `Route` across requests and tag returned `QImage`s with `QColorSpace::SRgb`, producing byte-identical PNG output compared to `--jobs 1`.
+
+## Modular `app/` layout
+
+The desktop frontend is compiled as separate translation units (`main.cpp`, `canvas.cpp`, `timeline.cpp`, `controls.cpp`, `media_dialogs.cpp`, `alignreview.cpp`, `perspective.cpp`, `flight.cpp`, `optics.cpp`, `cinematic.cpp`, `editor.cpp`, `editor_ui.cpp`, `editor_tools.cpp`, `smoke.cpp`, `cli.cpp`) with thin declarations in matching headers, keeping project state in `core/` independent of Qt Widgets.

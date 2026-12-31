@@ -22,5 +22,10 @@ class Studio:
             recipe.write_text(json.dumps(dict(omegaRecipe=1, operations=operations)), encoding='utf8')
             self.run('recipe', project, '--recipe', recipe, '--out', package)
 
-    def render(self, project, destination, preset='prores-422'):
-        self.run('render', project, '--preset', preset, '--out', destination)
+    def render(self, project, destination, preset='prores-422', stream=False, jobs=None):
+        options = ['--preset', preset, '--out', destination]
+        if stream:
+            options.append('--stream')
+        if jobs is not None:
+            options.extend(['--jobs', str(int(jobs))])
+        self.run('render', project, *options)

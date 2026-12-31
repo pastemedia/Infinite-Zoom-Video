@@ -1,0 +1,37 @@
+name: macOS native tests
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install cmake ninja qt@6 libarchive webp ffmpeg
+      - name: Configure and build
+        run: |
+          QT_PREFIX="$(brew --prefix qt@6)"
+          ARCHIVE_PREFIX="$(brew --prefix libarchive)"
+          WEBP_PREFIX="$(brew --prefix webp)"
+          cmake --preset macos \
+            -DCMAKE_PREFIX_PATH="${QT_PREFIX};${ARCHIVE_PREFIX};${WEBP_PREFIX}"
+          cmake --build --preset macos -j"$(sysctl -n hw.ncpu)"
+      - name: Run CTest
+        run: ctest --preset macos -j"$(sysctl -n hw.ncpu)" --output-on-failure
+      - name: Run core integration and streaming suites
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python3 tests/integration.py build/macos/omegazoom
+          python3 tests/stream.py build/macos/omegazoom
+      - name: Stage macOS bundle
+        run: |
+          cmake --install build/macos --prefix stage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macOS-arm64-development-build
+          path: stage

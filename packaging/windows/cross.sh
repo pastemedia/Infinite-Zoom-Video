@@ -20,10 +20,23 @@ build build/win/package.o: cc core/package.cpp
 build build/win/cpu.o: cc render/cpu.cpp
 build build/win/video.o: cc render/video.cpp
 build build/win/device.o: cc app/device.cpp
+build build/win/main.o: cc app/main.cpp
+build build/win/canvas.o: cc app/canvas.cpp
+build build/win/timeline.o: cc app/timeline.cpp
+build build/win/controls.o: cc app/controls.cpp
+build build/win/media_dialogs.o: cc app/media_dialogs.cpp
+build build/win/alignreview.o: cc app/alignreview.cpp
+build build/win/perspective.o: cc app/perspective.cpp
+build build/win/flight.o: cc app/flight.cpp
+build build/win/optics.o: cc app/optics.cpp
+build build/win/cinematic.o: cc app/cinematic.cpp
 build build/win/editor.o: cc app/editor.cpp
+build build/win/editor_ui.o: cc app/editor_ui.cpp
+build build/win/editor_tools.o: cc app/editor_tools.cpp
+build build/win/smoke.o: cc app/smoke.cpp
 build build/win/cli.o: cc app/cli.cpp
 build build/win/test.o: cc tests/core.cpp
-build build/win/omegazoom.exe: link build/win/editor.o build/win/cli.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/video.o build/win/device.o build/win/alignment.o build/win/automation.o
+build build/win/omegazoom.exe: link build/win/main.o build/win/canvas.o build/win/timeline.o build/win/controls.o build/win/media_dialogs.o build/win/alignreview.o build/win/perspective.o build/win/flight.o build/win/optics.o build/win/cinematic.o build/win/editor.o build/win/editor_ui.o build/win/editor_tools.o build/win/smoke.o build/win/cli.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/video.o build/win/device.o build/win/alignment.o build/win/automation.o
   flags = -mwindows
 build build/win/zoomtests.exe: link build/win/test.o build/win/project.o build/win/camera.o build/win/package.o build/win/cpu.o build/win/video.o build/win/device.o build/win/alignment.o build/win/automation.o
 NINJA

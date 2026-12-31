@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.pastemedia.OmegaZoom</id>
+  <name>Omega Infinite Zoom Studio</name>
+  <summary>Offline infinite-zoom video editor and deterministic render engine</summary>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Omega Infinite Zoom Studio is a cross-platform desktop application for
+      building continuous nested infinite-zoom videos from raster images, SVGs,
+      timed video layers, captions, and stereo audio tracks.
+    </p>
+    <p>
+      All editing and rendering run strictly offline with shared preview and
+      worker rendering, direct FFmpeg streaming or resumable PNG checkpoints,
+      and deterministic multi-worker CPU rendering.
+    </p>
+  </description>
+  <launchable type="desktop-id">omegazoom.desktop</launchable>
+  <url type="homepage">https://github.com/pastemedia/Infinite-Zoom-Video</url>
+  <url type="bugtracker">https://github.com/pastemedia/Infinite-Zoom-Video/issues</url>
+  <developer id="org.pastemedia">
+    <name>PasteMedia</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="6.1.0" date="2026-12-30">
+      <description>
+        <p>Direct FFmpeg streaming export, parallel CPU rendering and multi-worker export pool, Command Palette, unified Export dialog, and Linux/macOS CI and packaging.</p>
+      </description>
+    </release>
+  </releases>
+</component>
